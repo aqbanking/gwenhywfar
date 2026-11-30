@@ -1051,11 +1051,22 @@ static int GWEN_SyncIo_Tls_HasTrustedCerts(SSL_CTX *ssl_ctx)
 
 #ifdef HAVE_X509_STORE_GET1_OBJECTS
   objs=X509_STORE_get1_objects(SSL_CTX_get_cert_store(ssl_ctx));
-#else
-  objs=NULL;
-#endif
   n=objs?sk_X509_OBJECT_num(objs):0;
   sk_X509_OBJECT_pop_free(objs, X509_OBJECT_free);
+#else
+  {
+    X509_STORE *store;
+
+    /* OpenSSL < 3.3: only the number of objects is needed, so count the store's internal stack under the store lock
+     * instead of copying it */
+    store=SSL_CTX_get_cert_store(ssl_ctx);
+    if (store==NULL || !X509_STORE_lock(store))
+      return 0;
+    objs=X509_STORE_get0_objects(store);
+    n=objs?sk_X509_OBJECT_num(objs):0;
+    X509_STORE_unlock(store);
+  }
+#endif
   return (n>0)?1:0;
 }
 
@@ -1517,7 +1528,12 @@ void GWEN_SyncIo_Tls_ShowCipherInfo(GWEN_SYNCIO *sio)
 #ifdef HAVE_SSL_GET0_GROUP_NAME
     s=SSL_get0_group_name(xio->ssl);
 #else
-    s=NULL;
+    /* OpenSSL < 3.2: a NID, or TLSEXT_nid_unknown | <IANA group id> for groups without a NID (e.g. groups provided
+     * by a provider); SSL_group_to_name() handles both */
+    int groupNid;
+
+    groupNid=SSL_get_negotiated_group(xio->ssl);
+    s=(groupNid!=NID_undef)?SSL_group_to_name(xio->ssl, groupNid):NULL;
 #endif
   }
   else {
