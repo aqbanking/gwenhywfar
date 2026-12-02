@@ -312,7 +312,7 @@ int GWEN_StringList2_HasString(const GWEN_STRINGLIST2 *sl2,
     t=GWEN_StringList2Iterator_Data(it);
     if (sl2->senseCase) {
       while (t) {
-        if (strcmp(s, t)) {
+        if (strcmp(s, t)==0) {
           gotIt=1;
           break;
         }
@@ -321,7 +321,7 @@ int GWEN_StringList2_HasString(const GWEN_STRINGLIST2 *sl2,
     }
     else {
       while (t) {
-        if (strcasecmp(s, t)) {
+        if (strcasecmp(s, t)==0) {
           gotIt=1;
           break;
         }
