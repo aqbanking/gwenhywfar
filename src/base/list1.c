@@ -35,7 +35,8 @@
 
 
 
-static void _toFixedArray(GWEN_LIST1 *l, void **entryArray, uint32_t count);
+static int _sortWithFunction_cb(const void *pA, const void *pB, void *pArg);
+static void _toFixedArray(const GWEN_LIST1 *l, void **entryArray, uint32_t count);
 static void _fromFixedArray(GWEN_LIST1 *l, void **entryArray, uint32_t count);
 
 
@@ -508,40 +509,55 @@ void GWEN_List1_Sort(GWEN_LIST1 *l, int ascending)
 
 
 
-void GWEN_List1_SortWithFunction(GWEN_LIST1 *l, GWEN_LIST1_SORT_FN2 fn, void *arg)
+void GWEN_List1_SortWithFunction(GWEN_LIST1 *l, GWEN_LIST1_SORT_FN2 fn)
 {
-  if (l->count>0) {
+  if (l && l->count>0) {
     void **entryArray;
     uint32_t count;
 
     count=l->count;
 
-    entryArray=malloc((count+1)* sizeof(void*));
+    entryArray=malloc((count+1)*sizeof(void*));
     if (entryArray) {
       _toFixedArray(l, entryArray, count);
-      GWEN_QuickSort(entryArray, count, sizeof(void*), fn, arg);
+      GWEN_QuickSort(entryArray, count, sizeof(void*), _sortWithFunction_cb, fn);
       _fromFixedArray(l, entryArray, count);
+      free(entryArray);
     }
   }
 }
 
 
 
-void _toFixedArray(GWEN_LIST1 *l, void **entryArray, uint32_t count)
+int _sortWithFunction_cb(const void *pA, const void *pB, void *pArg)
 {
-  GWEN_LIST1_ELEMENT *sentry;
+  GWEN_LIST1_SORT_FN2 fn=(GWEN_LIST1_SORT_FN2) pArg;
+  const GWEN_LIST1_ELEMENT **pListElemA=(const GWEN_LIST1_ELEMENT**) pA;
+  const GWEN_LIST1_ELEMENT **pListElemB=(const GWEN_LIST1_ELEMENT**) pB;
+  const GWEN_LIST1_ELEMENT *elemA=pListElemA?(const GWEN_LIST1_ELEMENT*)*pListElemA:NULL;
+  const GWEN_LIST1_ELEMENT *elemB=pListElemA?(const GWEN_LIST1_ELEMENT*)*pListElemB:NULL;
+
+  return (elemA && elemB)?fn(elemA->data, elemB->data):0;
+}
+
+
+
+void _toFixedArray(const GWEN_LIST1 *l, void **entryArray, uint32_t count)
+{
+  GWEN_LIST1_ELEMENT *listElem;
   void **pCurrentEntry;
   uint32_t i;
 
   /* sort entries into a linear pointer list */
   pCurrentEntry=entryArray;
   i=count;
-  sentry=l->firstElement;
-  while(i>0 && sentry) {
-    *(pCurrentEntry++)=sentry->data;
+
+  while (i>0 && (listElem=l->firstElement)) {
+    GWEN_List1_Del(listElem);
+    *(pCurrentEntry++)=listElem;
     i--;
-    sentry=sentry->nextElement;
-  } /* while */
+  }
+
   *pCurrentEntry=NULL;
 }
 
@@ -549,18 +565,19 @@ void _toFixedArray(GWEN_LIST1 *l, void **entryArray, uint32_t count)
 
 void _fromFixedArray(GWEN_LIST1 *l, void **entryArray, uint32_t count)
 {
-  GWEN_LIST1_ELEMENT *sentry;
+  GWEN_LIST1_ELEMENT *listElem;
   void **pCurrentEntry;
   uint32_t i;
 
   /* sort entries into a linear pointer list */
   pCurrentEntry=entryArray;
   i=count;
-  sentry=l->firstElement;
-  while(i>0 && sentry) {
-    sentry->data=*(pCurrentEntry++);
+  listElem=l->firstElement;
+  while(i>0) {
+    listElem=*(pCurrentEntry++);
+    if (listElem)
+      GWEN_List1_Add(l, listElem);
     i--;
-    sentry=sentry->nextElement;
   } /* while */
 }
 

@@ -157,7 +157,7 @@ typedef struct GWEN_LIST1_ELEMENT GWEN_LIST1_ELEMENT;
 
 typedef int (GWENHYWFAR_CB *GWEN_LIST1_SORT_FN)(const void *a, const void *b, int ascending);
 
-typedef int (GWENHYWFAR_CB *GWEN_LIST1_SORT_FN2)(const void *a, const void *b, void *arg);
+typedef int (GWENHYWFAR_CB *GWEN_LIST1_SORT_FN2)(const void *a, const void *b);
 
 
 /** Allocate (create) a new empty list. */
@@ -215,7 +215,7 @@ GWENHYWFAR_API
 void GWEN_List1_Sort(GWEN_LIST1 *l, int ascending);
 
 GWENHYWFAR_API
-void GWEN_List1_SortWithFunction(GWEN_LIST1 *l, GWEN_LIST1_SORT_FN2 fn, void *arg);
+void GWEN_List1_SortWithFunction(GWEN_LIST1 *l, GWEN_LIST1_SORT_FN2 fn);
 
 
 
@@ -281,7 +281,7 @@ GWEN_LIST1_ELEMENT *_list1_element;
   decl int pr##_List_HasElement(const t##_LIST *l, const t *element); \
   decl t##_LIST_SORT_FN pr##_List_SetSortFn(t##_LIST *l, t##_LIST_SORT_FN fn); \
   decl void pr##_List_Sort(t##_LIST *l, int ascending); \
-  decl void pr##_List_SortWithFunction(t##_LIST *l, GWEN_LIST1_SORT_FN2 fn, void *arg); \
+  decl void pr##_List_SortWithFunction(t##_LIST *l, GWEN_LIST1_SORT_FN2 fn); \
   decl t* pr##_List_ForEach(t##_LIST *l, t##_LIST_FOREACH fn, void *user_data);
 
 
@@ -448,8 +448,8 @@ GWEN_LIST1_ELEMENT *_list1_element;
     GWEN_List1_Sort((GWEN_LIST1*)l, ascending);\
   }\
   \
-  void pr##_List_SortWithFunction(t##_LIST *l, GWEN_LIST1_SORT_FN2 fn, void *arg) { \
-    GWEN_List1_SortWithFunction((GWEN_LIST1*)l, fn, arg); \
+  void pr##_List_SortWithFunction(t##_LIST *l, GWEN_LIST1_SORT_FN2 fn) { \
+    GWEN_List1_SortWithFunction((GWEN_LIST1*)l, fn); \
   }\
   \
   t* pr##_List_ForEach(t##_LIST *l, t##_LIST_FOREACH fn, void *user_data){ \
