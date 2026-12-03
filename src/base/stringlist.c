@@ -741,8 +741,6 @@ int _compar_asc_nocase(const void *a, const void *b)
   const char *s1=e1?e1->data:NULL;
   const char *s2=e2?e2->data:NULL;
 
-  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
-
   if (s1 && s2)
     return strcmp(s1, s2);
   return 0;
@@ -756,8 +754,6 @@ int _compar_desc_nocase(const void *a, const void *b)
   const GWEN_STRINGLISTENTRY *e2=(const GWEN_STRINGLISTENTRY*)b;
   const char *s1=e1?e1->data:NULL;
   const char *s2=e2?e2->data:NULL;
-
-  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
 
   if (s1 && s2)
     return strcmp(s2, s1);
@@ -773,8 +769,6 @@ int _compar_asc_case(const void *a, const void *b)
   const char *s1=e1?e1->data:NULL;
   const char *s2=e2?e2->data:NULL;
 
-  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
-
   if (s1 && s2)
     return strcasecmp(s1, s2);
   return 0;
@@ -789,8 +783,6 @@ int _compar_desc_case(const void *a, const void *b)
   const char *s1=e1?e1->data:NULL;
   const char *s2=e2?e2->data:NULL;
 
-  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
-
   if (s1 && s2)
     return strcasecmp(s2, s1);
   return 0;
@@ -804,8 +796,6 @@ int _compar_asc_int(const void *a, const void *b)
   const GWEN_STRINGLISTENTRY *e2=(const GWEN_STRINGLISTENTRY*)b;
   const char *s1=e1?e1->data:NULL;
   const char *s2=e2?e2->data:NULL;
-
-  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
 
   if (s1 && s2) {
     int i1, i2;
@@ -825,8 +815,6 @@ int _compar_desc_int(const void *a, const void *b)
   const GWEN_STRINGLISTENTRY *e2=(const GWEN_STRINGLISTENTRY*)b;
   const char *s1=e1?e1->data:NULL;
   const char *s2=e2?e2->data:NULL;
-
-  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
 
   if (s1 && s2) {
     int i1, i2;
