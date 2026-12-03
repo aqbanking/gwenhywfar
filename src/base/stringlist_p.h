@@ -1,9 +1,6 @@
 /***************************************************************************
- $RCSfile$
- -------------------
- cvs         : $Id$
  begin       : Thu Apr 03 2003
- copyright   : (C) 2003 by Martin Preuss
+ copyright   : (C) 2026 by Martin Preuss
  email       : martin@libchipcard.de
 
  ***************************************************************************
@@ -28,34 +25,24 @@
 #ifndef GWENHYWFAR_STRINGLIST_P_H
 #define GWENHYWFAR_STRINGLIST_P_H
 
-#include <gwenhywfar/gwenhywfarapi.h>
 #include <gwenhywfar/stringlist.h>
 #include <gwenhywfar/types.h>
+#include <gwenhywfar/list1.h>
 
 
-struct GWEN_STRINGLISTENTRYSTRUCT {
-  GWEN_STRINGLISTENTRY *next;
-  const char *data;
-  uint32_t refCount;
+GWEN_LIST_FUNCTION_DEFS(GWEN_STRINGLISTENTRY, _stringListEntry)
+
+
+struct GWEN_STRINGLISTENTRY {
+  GWEN_LIST_ELEMENT(GWEN_STRINGLISTENTRY)
+  char *data;
 };
 
 
-struct GWEN_STRINGLISTSTRUCT {
-  GWEN_STRINGLISTENTRY *first;
-  unsigned int count;
+struct GWEN_STRINGLIST {
+  GWEN_STRINGLISTENTRY_LIST *entryList;
   int senseCase;
-  int ignoreRefCount;
 };
-
-
-static int GWEN_StringList__compar_asc_nocase(const void *a, const void *b);
-static int GWEN_StringList__compar_desc_nocase(const void *a, const void *b);
-static int GWEN_StringList__compar_asc_case(const void *a, const void *b);
-static int GWEN_StringList__compar_desc_case(const void *a, const void *b);
-static int GWEN_StringList__compar_asc_int(const void *a, const void *b);
-static int GWEN_StringList__compar_desc_int(const void *a, const void *b);
-
-
 
 
 

@@ -30,12 +30,12 @@
 #define DISABLE_DEBUGLOG
 
 
+#include "stringlist_p.h"
 #include <gwenhywfar/gwenhywfarapi.h>
 #include <gwenhywfar/misc.h>
 #include <gwenhywfar/text.h>
-
-#include "stringlist_p.h"
-#include "debug.h"
+#include <gwenhywfar/list1.h>
+#include <gwenhywfar/debug.h>
 
 #include <stdlib.h>
 #include <assert.h>
@@ -45,13 +45,46 @@
 
 
 
+/* ------------------------------------------------------------------------------------------------
+ * forward declarations
+ * ------------------------------------------------------------------------------------------------
+ */
+
+
+static void _stringListEntry_free(GWEN_STRINGLISTENTRY *se);
+static GWEN_STRINGLISTENTRY *_stringListEntry_dup(const GWEN_STRINGLISTENTRY *se);
+
+static int _compar_asc_nocase(const void *a, const void *b);
+static int _compar_desc_nocase(const void *a, const void *b);
+static int _compar_asc_case(const void *a, const void *b);
+static int _compar_desc_case(const void *a, const void *b);
+static int _compar_asc_int(const void *a, const void *b);
+static int _compar_desc_int(const void *a, const void *b);
+
+
+
+/* ------------------------------------------------------------------------------------------------
+ * list, tree, inherit
+ * ------------------------------------------------------------------------------------------------
+ */
+
+GWEN_LIST_FUNCTIONS(GWEN_STRINGLISTENTRY, _stringListEntry)
+
+
+
+
+/* ------------------------------------------------------------------------------------------------
+ * code
+ * ------------------------------------------------------------------------------------------------
+ */
+
 GWEN_STRINGLIST *GWEN_StringList_new(void)
 {
   GWEN_STRINGLIST *sl;
 
   GWEN_NEW_OBJECT(GWEN_STRINGLIST, sl);
   assert(sl);
-  sl->ignoreRefCount=1;
+  sl->entryList=_stringListEntry_List_new();
   return sl;
 }
 
@@ -59,15 +92,8 @@ GWEN_STRINGLIST *GWEN_StringList_new(void)
 
 void GWEN_StringList_free(GWEN_STRINGLIST *sl)
 {
-  GWEN_STRINGLISTENTRY *curr, *next;
-
   if (sl) {
-    curr=sl->first;
-    while (curr) {
-      next=curr->next;
-      GWEN_StringListEntry_free(curr);
-      curr=next;
-    } /* while */
+    _stringListEntry_List_free(sl->entryList);
     GWEN_FREE_OBJECT(sl);
   }
 }
@@ -82,10 +108,10 @@ void GWEN_StringList_SetSenseCase(GWEN_STRINGLIST *sl, int i)
 
 
 
-void GWEN_StringList_SetIgnoreRefCount(GWEN_STRINGLIST *sl, int i)
+void GWEN_StringList_SetIgnoreRefCount(GWEN_STRINGLIST *sl, GWEN_UNUSED int i)
 {
   assert(sl);
-  sl->ignoreRefCount=i;
+  /* do nothing (will be removed later) */
 }
 
 
@@ -96,10 +122,10 @@ GWEN_STRINGLISTENTRY *GWEN_StringListEntry_new(const char *s, int take)
 
   GWEN_NEW_OBJECT(GWEN_STRINGLISTENTRY, sl);
   assert(sl);
-  sl->refCount=1;
+  GWEN_LIST_INIT(GWEN_STRINGLISTENTRY, sl);
   if (s) {
     if (take)
-      sl->data=s;
+      sl->data=(char*) s;
     else
       sl->data=strdup(s);
   }
@@ -108,51 +134,30 @@ GWEN_STRINGLISTENTRY *GWEN_StringListEntry_new(const char *s, int take)
 
 
 
-void GWEN_StringListEntry_ReplaceString(GWEN_STRINGLISTENTRY *e,
-                                        const char *s,
-                                        int take)
+void GWEN_StringListEntry_ReplaceString(GWEN_STRINGLISTENTRY *e, const char *s, int take)
 {
   assert(e);
   if (e->data)
     free((void *)(e->data));
   if (take)
-    e->data=s;
+    e->data=(char*) s;
   else
-    e->data=strdup(s);
+    e->data=s?strdup(s):NULL;
 }
 
 
 
-void GWEN_StringListEntry_free(GWEN_STRINGLISTENTRY *sl)
+void GWEN_StringListEntry_free(GWEN_STRINGLISTENTRY *se)
 {
-  if (sl) {
-    if (sl->data)
-      free((void *)(sl->data));
-    GWEN_FREE_OBJECT(sl);
-  }
+  _stringListEntry_free(se);
 }
 
 
 
-void GWEN_StringList_AppendEntry(GWEN_STRINGLIST *sl,
-                                 GWEN_STRINGLISTENTRY *se)
+void GWEN_StringList_AppendEntry(GWEN_STRINGLIST *sl, GWEN_STRINGLISTENTRY *se)
 {
-  GWEN_STRINGLISTENTRY *curr;
-
-  assert(sl);
-  assert(se);
-
-  curr=sl->first;
-  if (!curr) {
-    sl->first=se;
-  }
-  else {
-    while (curr->next) {
-      curr=curr->next;
-    }
-    curr->next=se;
-  }
-  sl->count++;
+  if (sl && se)
+    _stringListEntry_List_Add(se, sl->entryList);
 }
 
 
@@ -193,129 +198,55 @@ GWEN_STRINGLIST *GWEN_StringList_fromTabString(const char *s, int checkDup)
 
 
 
-void GWEN_StringList_RemoveEntry(GWEN_STRINGLIST *sl,
-                                 GWEN_STRINGLISTENTRY *se)
+void GWEN_StringList_RemoveEntry(GWEN_STRINGLIST *sl, GWEN_STRINGLISTENTRY *se)
 {
-  GWEN_STRINGLISTENTRY *curr;
-
-  assert(sl);
-  assert(se);
-
-  curr=sl->first;
-  if (curr) {
-    if (curr==se) {
-      sl->first=curr->next;
-      if (sl->count)
-        sl->count--;
-    }
-    else {
-      while (curr->next!=se) {
-        curr=curr->next;
-      }
-      if (curr) {
-        curr->next=se->next;
-        if (sl->count)
-          sl->count--;
-      }
-    }
-  }
+  if (sl && se)
+    _stringListEntry_List_Del(se);
 }
 
 
 
 void GWEN_StringList_Clear(GWEN_STRINGLIST *sl)
 {
-  GWEN_STRINGLISTENTRY *se, *next;
-
-  assert(sl);
-  se=sl->first;
-  sl->first=0;
-  sl->count=0;
-  while (se) {
-    next=se->next;
-    GWEN_StringListEntry_free(se);
-    se=next;
-  } /* while */
+  if (sl)
+    _stringListEntry_List_Clear(sl->entryList);
 }
 
 
 
-int GWEN_StringList_AppendString(GWEN_STRINGLIST *sl,
-                                 const char *s,
-                                 int take,
-                                 int checkDouble)
+int GWEN_StringList_AppendString(GWEN_STRINGLIST *sl, const char *s, int take, int checkDouble)
 {
   GWEN_STRINGLISTENTRY *se;
 
   if (checkDouble) {
-    se=sl->first;
-    if (sl->senseCase) {
-      while (se) {
-        if (strcmp(se->data, s)==0) {
-          if (take)
-            free((char *)s);
-          se->refCount++;
-          return 0;
-        }
-        se=se->next;
-      } /* while */
-    }
-    else {
-      while (se) {
-        if (strcasecmp(se->data, s)==0) {
-          if (take)
-            free((char *)s);
-          se->refCount++;
-          return 0;
-        }
-        se=se->next;
-      } /* while */
+    if (GWEN_StringList_HasString(sl, s)) {
+      if (take)
+        free((void*)s);  /* discard const here */
+      return 0;
     }
   } /* if checkdouble */
 
   se=GWEN_StringListEntry_new(s, take);
-  GWEN_StringList_AppendEntry(sl, se);
+  _stringListEntry_List_Add(se, sl->entryList);
   return 1;
 }
 
 
 
-int GWEN_StringList_InsertString(GWEN_STRINGLIST *sl,
-                                 const char *s,
-                                 int take,
-                                 int checkDouble)
+int GWEN_StringList_InsertString(GWEN_STRINGLIST *sl, const char *s, int take, int checkDouble)
 {
   GWEN_STRINGLISTENTRY *se;
 
   if (checkDouble) {
-    se=sl->first;
-    if (sl->senseCase) {
-      while (se) {
-        if (strcmp(se->data, s)==0) {
-          if (take)
-            free((char *)s);
-          se->refCount++;
-          return 0;
-        }
-        se=se->next;
-      } /* while */
-    }
-    else {
-      while (se) {
-        if (strcasecmp(se->data, s)==0) {
-          if (take)
-            free((char *)s);
-          se->refCount++;
-          return 0;
-        }
-        se=se->next;
-      } /* while */
+    if (GWEN_StringList_HasString(sl, s)) {
+      if (take)
+        free((void*)s);  /* discard const here */
+      return 0;
     }
   } /* if checkdouble */
+
   se=GWEN_StringListEntry_new(s, take);
-  se->next=sl->first;
-  sl->first=se;
-  sl->count++;
+  _stringListEntry_List_Insert(se, sl->entryList);
   return 1;
 }
 
@@ -323,62 +254,55 @@ int GWEN_StringList_InsertString(GWEN_STRINGLIST *sl,
 
 int GWEN_StringList_RemoveString(GWEN_STRINGLIST *sl, const char *s)
 {
-  GWEN_STRINGLISTENTRY *se;
+  int removed=0;
 
-  se=sl->first;
-  if (sl->senseCase) {
-    while (se) {
-      if (strcmp(se->data, s)==0) {
-        assert(se->refCount);
-        se->refCount--;
-        if (sl->ignoreRefCount)
-          GWEN_StringList_RemoveEntry(sl, se);
-        else {
-          if (se->refCount==0)
-            GWEN_StringList_RemoveEntry(sl, se);
+  if (sl && s) {
+    GWEN_STRINGLISTENTRY *se;
+
+    if (sl->senseCase) {
+      se=_stringListEntry_List_First(sl->entryList);
+      while(se) {
+        GWEN_STRINGLISTENTRY *seNext;
+
+        seNext=_stringListEntry_List_Next(se);
+        if (se->data && strcmp(se->data, s)==0) {
+          _stringListEntry_List_Del(se);
+          GWEN_StringListEntry_free(se);
+          removed=1;
         }
-        return 1;
+        se=seNext;
       }
-      se=se->next;
-    } /* while */
-    return 0;
-  }
-  else {
-    while (se) {
-      if (strcasecmp(se->data, s)==0) {
-        assert(se->refCount);
-        se->refCount--;
-        if (sl->ignoreRefCount)
-          GWEN_StringList_RemoveEntry(sl, se);
-        else {
-          if (se->refCount==0)
-            GWEN_StringList_RemoveEntry(sl, se);
+    }
+    else {
+      se=_stringListEntry_List_First(sl->entryList);
+      while(se) {
+        GWEN_STRINGLISTENTRY *seNext;
+
+        seNext=_stringListEntry_List_Next(se);
+        if (se->data && strcasecmp(se->data, s)==0) {
+          _stringListEntry_List_Del(se);
+          GWEN_StringListEntry_free(se);
+          removed=1;
         }
-        return 1;
+        se=seNext;
       }
-      se=se->next;
-    } /* while */
-    return 0;
+    }
   }
+
+  return removed?1:0;
 }
 
 
 
 void GWEN_StringList_RemoveFirstString(GWEN_STRINGLIST *sl)
 {
-  GWEN_STRINGLISTENTRY *se;
+  if (sl) {
+    GWEN_STRINGLISTENTRY *se;
 
-  assert(sl);
-  se=sl->first;
-  if (se) {
-    assert(se->refCount);
-
-    se->refCount--;
-    if (sl->ignoreRefCount)
-      GWEN_StringList_RemoveEntry(sl, se);
-    else {
-      if (se->refCount==0)
-        GWEN_StringList_RemoveEntry(sl, se);
+    se=_stringListEntry_List_First(sl->entryList);
+    if (se) {
+      _stringListEntry_List_Del(se);
+      GWEN_StringListEntry_free(se);
     }
   }
 }
@@ -387,45 +311,38 @@ void GWEN_StringList_RemoveFirstString(GWEN_STRINGLIST *sl)
 
 GWEN_STRINGLISTENTRY *GWEN_StringList_FirstEntry(const GWEN_STRINGLIST *sl)
 {
-  assert(sl);
-  return sl->first;
+  return sl?_stringListEntry_List_First(sl->entryList):NULL;
 }
 
 
 
 GWEN_STRINGLISTENTRY *GWEN_StringListEntry_Next(const GWEN_STRINGLISTENTRY *se)
 {
-  assert(se);
-  return se->next;
+  return se?_stringListEntry_List_Next(se):NULL;
 }
 
 
 
 const char *GWEN_StringListEntry_Data(const GWEN_STRINGLISTENTRY *se)
 {
-  assert(se);
-  return se->data;
+  return se?se->data:NULL;
 }
 
 
 
 void GWEN_StringListEntry_SetData(GWEN_STRINGLISTENTRY *se, const char *s)
 {
-  assert(se);
-  if (se->data)
-    free((void *)(se->data));
-  if (s)
-    se->data=strdup(s);
-  else
-    se->data=NULL;
+  if (se) {
+    free(se->data);
+    se->data=s?strdup(s):NULL;
+  }
 }
 
 
 
 unsigned int GWEN_StringList_Count(const GWEN_STRINGLIST *sl)
 {
-  assert(sl);
-  return sl->count;
+  return sl?_stringListEntry_List_GetCount(sl->entryList):0;
 }
 
 
@@ -433,116 +350,107 @@ unsigned int GWEN_StringList_Count(const GWEN_STRINGLIST *sl)
 int GWEN_StringList_HasString(const GWEN_STRINGLIST *sl,
                               const char *s)
 {
-  GWEN_STRINGLISTENTRY *se;
+  if (sl && s) {
+    GWEN_STRINGLISTENTRY *se;
 
-  assert(sl);
-  se=sl->first;
-  if (sl->senseCase) {
-    while (se) {
-      if (strcmp(se->data, s)==0) {
-        return 1;
+    if (sl->senseCase) {
+      se=_stringListEntry_List_First(sl->entryList);
+      while(se) {
+        if (se->data && strcmp(se->data, s)==0)
+          return 1;
+        se=_stringListEntry_List_Next(se);
       }
-      se=se->next;
-    } /* while */
-    return 0;
-  }
-  else {
-    while (se) {
-      if (strcasecmp(se->data, s)==0) {
-        return 1;
+    }
+    else {
+      se=_stringListEntry_List_First(sl->entryList);
+      while(se) {
+        if (se->data && strcasecmp(se->data, s)==0)
+          return 1;
+        se=_stringListEntry_List_Next(se);
       }
-      se=se->next;
-    } /* while */
-    return 0;
+    }
   }
+
+  return 0;
 }
 
 
 
 int GWEN_StringList_GetStringPos(const GWEN_STRINGLIST *sl, const char *s)
 {
-  GWEN_STRINGLISTENTRY *se;
-  int i;
+  if (sl && s) {
+    GWEN_STRINGLISTENTRY *se;
+    int idx=0;
 
-  assert(sl);
-  se=sl->first;
-  if (sl->senseCase) {
-    i=0;
-    while (se) {
-      if (strcmp(se->data, s)==0) {
-        return i;
+    if (sl->senseCase) {
+      se=_stringListEntry_List_First(sl->entryList);
+      while(se) {
+        if (se->data && strcmp(se->data, s)==0)
+          return idx;
+        idx++;
+        se=_stringListEntry_List_Next(se);
       }
-      i++;
-      se=se->next;
-    } /* while */
-    return -1;
-  }
-  else {
-    i=0;
-    while (se) {
-      if (strcasecmp(se->data, s)==0) {
-        return i;
+    }
+    else {
+      se=_stringListEntry_List_First(sl->entryList);
+      while(se) {
+        if (se->data && strcasecmp(se->data, s)==0)
+          return idx;
+        idx++;
+        se=_stringListEntry_List_Next(se);
       }
-      i++;
-      se=se->next;
-    } /* while */
-    return -1;
+    }
   }
+
+  return -1;
 }
 
 
 
 GWEN_STRINGLISTENTRY *GWEN_StringList_FindStringEntry(const GWEN_STRINGLIST *sl, const char *s)
 {
-  GWEN_STRINGLISTENTRY *se;
-  int i;
+  if (sl && s) {
+    GWEN_STRINGLISTENTRY *se;
 
-  assert(sl);
-  se=sl->first;
-  if (sl->senseCase) {
-    i=0;
-    while (se) {
-      if (strcmp(se->data, s)==0) {
-        return se;
+    if (sl->senseCase) {
+      se=_stringListEntry_List_First(sl->entryList);
+      while(se) {
+        if (se->data && strcmp(se->data, s)==0)
+          return se;
+        se=_stringListEntry_List_Next(se);
       }
-      i++;
-      se=se->next;
-    } /* while */
-    return NULL;
-  }
-  else {
-    i=0;
-    while (se) {
-      if (strcasecmp(se->data, s)==0) {
-        return se;
+    }
+    else {
+      se=_stringListEntry_List_First(sl->entryList);
+      while(se) {
+        if (se->data && strcasecmp(se->data, s)==0)
+          return se;
+        se=_stringListEntry_List_Next(se);
       }
-      i++;
-      se=se->next;
-    } /* while */
-    return NULL;
+    }
   }
+
+  return NULL;
 }
 
 
 
 GWEN_STRINGLIST *GWEN_StringList_dup(const GWEN_STRINGLIST *sl)
 {
-  GWEN_STRINGLISTENTRY *se;
-  GWEN_STRINGLIST *newsl;
+  if (sl) {
+    GWEN_STRINGLIST *newsl;
+    const GWEN_STRINGLISTENTRY *se;
 
-  assert(sl);
-  newsl=GWEN_StringList_new();
+    newsl=GWEN_StringList_new();
+    se=_stringListEntry_List_First(sl->entryList);
+    while(se) {
+      _stringListEntry_List_Add(_stringListEntry_dup(se), newsl->entryList);
+      se=_stringListEntry_List_Next(se);
+    }
+    return newsl;
+  }
 
-  se=sl->first;
-  while (se) {
-    GWEN_STRINGLISTENTRY *newse;
-
-    newse=GWEN_StringListEntry_new(se->data, 0);
-    GWEN_StringList_AppendEntry(newsl, newse);
-    se=se->next;
-  } /* while */
-
-  return newsl;
+  return NULL;
 }
 
 
@@ -550,177 +458,59 @@ void *GWEN_StringList_ForEach(const GWEN_STRINGLIST *l,
                               void *(*func)(const char *s, void *u),
                               void *user_data)
 {
-  GWEN_STRINGLISTENTRY *it;
-  const char *el;
-  void *result = 0;
-  assert(l);
+  const GWEN_STRINGLISTENTRY *se;
 
-  it = GWEN_StringList_FirstEntry(l);
-  if (!it)
-    return 0;
-  while (it) {
-    el = GWEN_StringListEntry_Data(it);
-    result = func(el, user_data);
-    if (result) {
+  se=_stringListEntry_List_First(l->entryList);
+  while(se) {
+    void *result;
+
+    result=func(se->data, user_data);
+    if (result)
       return result;
-    }
-    it = GWEN_StringListEntry_Next(it);
+    se=_stringListEntry_List_Next(se);
   }
-  return 0;
+
+  return NULL;
 }
 
 
 
 const char *GWEN_StringList_FirstString(const GWEN_STRINGLIST *l)
 {
-  assert(l);
-  if (l->first==0)
-    return 0;
-  return l->first->data;
-}
+  if (l) {
+    const GWEN_STRINGLISTENTRY *se;
 
-
-
-static int GWEN_StringList__compar_asc_nocase(const void *a, const void *b)
-{
-  const GWEN_STRINGLISTENTRY *const *pse1 = a, * const * pse2 = b;
-  const GWEN_STRINGLISTENTRY *se1 = *pse1, *se2 = *pse2;
-  if (se1 && se2 && se1->data && se2->data)
-    return strcmp(se1->data, se2->data);
-  else
-    return 0;
-}
-static int GWEN_StringList__compar_desc_nocase(const void *a, const void *b)
-{
-  const GWEN_STRINGLISTENTRY *const *pse1 = a, * const * pse2 = b;
-  const GWEN_STRINGLISTENTRY *se1 = *pse1, *se2 = *pse2;
-  if (se1 && se2 && se1->data && se2->data)
-    return strcmp(se2->data, se1->data);
-  else
-    return 0;
-}
-static int GWEN_StringList__compar_asc_case(const void *a, const void *b)
-{
-  const GWEN_STRINGLISTENTRY *const *pse1 = a, * const * pse2 = b;
-  const GWEN_STRINGLISTENTRY *se1 = *pse1, *se2 = *pse2;
-  if (se1 && se2 && se1->data && se2->data)
-    return strcasecmp(se1->data, se2->data);
-  else
-    return 0;
-}
-static int GWEN_StringList__compar_desc_case(const void *a, const void *b)
-{
-  const GWEN_STRINGLISTENTRY *const *pse1 = a, * const * pse2 = b;
-  const GWEN_STRINGLISTENTRY *se1 = *pse1, *se2 = *pse2;
-  if (se1 && se2 && se1->data && se2->data)
-    return strcasecmp(se2->data, se1->data);
-  else
-    return 0;
-}
-
-static int GWEN_StringList__compar_asc_int(const void *a, const void *b)
-{
-  const GWEN_STRINGLISTENTRY *const *pse1 = a, * const * pse2 = b;
-  const GWEN_STRINGLISTENTRY *se1 = *pse1, *se2 = *pse2;
-  if (se1 && se2 && se1->data && se2->data) {
-    int i1, i2;
-
-    i1=atoi(se1->data);
-    i2=atoi(se2->data);
-    return (i1>i2) - (i1<i2);
-  }
-  else
-    return 0;
-}
-
-static int GWEN_StringList__compar_desc_int(const void *a, const void *b)
-{
-  const GWEN_STRINGLISTENTRY *const *pse1 = a, * const * pse2 = b;
-  const GWEN_STRINGLISTENTRY *se1 = *pse1, *se2 = *pse2;
-  if (se1 && se2 && se1->data && se2->data) {
-    int i1, i2;
-
-    i1=atoi(se1->data);
-    i2=atoi(se2->data);
-    return (i2>i1) - (i2<i1);
-  }
-  else
-    return 0;
-}
-
-
-
-void GWEN_StringList_Sort(GWEN_STRINGLIST *l,
-                          int ascending,
-                          GWEN_STRINGLIST_SORT_MODE sortMode)
-{
-  GWEN_STRINGLISTENTRY **tmpEntries;
-  GWEN_STRINGLISTENTRY *sentry;
-  GWEN_STRINGLISTENTRY **psentry;
-
-  if (l->count<2)
-    return;
-
-  /* sort entries into a linear pointer list */
-  tmpEntries=(GWEN_STRINGLISTENTRY **)malloc((l->count+1)*
-                                             sizeof(GWEN_STRINGLISTENTRY *));
-  assert(tmpEntries);
-  sentry=l->first;
-  psentry=tmpEntries;
-  while (sentry) {
-    *(psentry++)=sentry;
-    sentry=sentry->next;
-  } /* while */
-  *psentry=0;
-
-  /* sort */
-  switch (sortMode) {
-  case GWEN_StringList_SortModeNoCase:
-    if (ascending)
-      qsort(tmpEntries, l->count, sizeof(GWEN_STRINGLISTENTRY *),
-            GWEN_StringList__compar_asc_nocase);
-    else
-      qsort(tmpEntries, l->count, sizeof(GWEN_STRINGLISTENTRY *),
-            GWEN_StringList__compar_desc_nocase);
-    break;
-
-  case GWEN_StringList_SortModeCase:
-    if (ascending)
-      qsort(tmpEntries, l->count, sizeof(GWEN_STRINGLISTENTRY *),
-            GWEN_StringList__compar_asc_case);
-    else
-      qsort(tmpEntries, l->count, sizeof(GWEN_STRINGLISTENTRY *),
-            GWEN_StringList__compar_desc_case);
-    break;
-
-  case GWEN_StringList_SortModeInt:
-    if (ascending)
-      qsort(tmpEntries, l->count, sizeof(GWEN_STRINGLISTENTRY *),
-            GWEN_StringList__compar_asc_int);
-    else
-      qsort(tmpEntries, l->count, sizeof(GWEN_STRINGLISTENTRY *),
-            GWEN_StringList__compar_desc_int);
-    break;
-
-  default:
-    DBG_ERROR(GWEN_LOGDOMAIN, "Unknown sortmode %d", sortMode);
+    se=_stringListEntry_List_First(l->entryList);
+    return se?se->data:NULL;
   }
 
-  /* sort entries back into GWEN_STRINGLIST */
-  psentry=tmpEntries;
-  sentry=0;
-  while (*psentry) {
-    if (sentry)
-      sentry->next=*psentry;
-    else
-      l->first=*psentry;
-    sentry=*psentry;
-    psentry++;
-  } /* while */
-  sentry->next=NULL;
+  return NULL;
+}
 
-  free(tmpEntries);
 
+
+void GWEN_StringList_Sort(GWEN_STRINGLIST *l, int ascending, GWEN_STRINGLIST_SORT_MODE sortMode)
+{
+  if (l) {
+    GWEN_LIST1_SORT_FN2 fn;
+
+    switch(sortMode) {
+    case GWEN_StringList_SortModeNoCase:
+      fn=ascending?_compar_asc_nocase:_compar_desc_nocase;
+      break;
+    case GWEN_StringList_SortModeCase:
+      fn=ascending?_compar_asc_case:_compar_desc_case;
+      break;
+    case GWEN_StringList_SortModeInt:
+      fn=ascending?_compar_asc_int:_compar_desc_int;
+      break;
+    default:
+      DBG_ERROR(GWEN_LOGDOMAIN, "Unknown sortmode %d", sortMode);
+      fn=ascending?_compar_asc_case:_compar_desc_case;
+      break;
+    }
+    _stringListEntry_List_SortWithFunction(l->entryList, fn);
+  }
 }
 
 
@@ -729,14 +519,14 @@ const char *GWEN_StringList_StringAt(const GWEN_STRINGLIST *sl, int idx)
 {
   GWEN_STRINGLISTENTRY *se;
 
-  assert(sl);
-  se=sl->first;
-  while (se) {
+  se=_stringListEntry_List_First(sl->entryList);
+  while(se) {
     if (idx--==0)
       return se->data;
-    se=se->next;
-  } /* while */
-  return 0;
+    se=_stringListEntry_List_Next(se);
+  }
+
+  return NULL;
 }
 
 
@@ -861,9 +651,9 @@ int GWEN_StringList_toBuffer(const GWEN_STRINGLIST *sl, const char *delimiter, G
   int entriesAdded=0;
 
   if (sl) {
-    GWEN_STRINGLISTENTRY *se;
+    const GWEN_STRINGLISTENTRY *se;
 
-    se=sl->first;
+    se=_stringListEntry_List_First(sl->entryList);
     while (se) {
       if (se->data && *(se->data)) {
         if (entriesAdded && delimiter && *delimiter)
@@ -871,7 +661,7 @@ int GWEN_StringList_toBuffer(const GWEN_STRINGLIST *sl, const char *delimiter, G
         GWEN_Buffer_AppendString(outBuffer, se->data);
         entriesAdded++;
       }
-      se=se->next;
+      se=_stringListEntry_List_Next(se);
     } /* while */
   }
   return entriesAdded;
@@ -913,17 +703,142 @@ void GWEN_StringList_RemoveCommonFirstEntries(GWEN_STRINGLIST *sl1, GWEN_STRINGL
 void GWEN_StringList_AppendStringList(GWEN_STRINGLIST *slDest, const GWEN_STRINGLIST *slSource, int checkDouble)
 {
   if (slSource) {
-    GWEN_STRINGLISTENTRY *se;
+    const GWEN_STRINGLISTENTRY *se;
 
-    se=slSource->first;
+    se=GWEN_StringList_FirstEntry(slSource);
     while (se) {
       if (se->data && *(se->data))
         GWEN_StringList_AppendString(slDest, se->data, 0, checkDouble);
-      se=se->next;
+      se=GWEN_StringListEntry_Next(se);
     } /* while */
   }
 }
 
 
+
+void _stringListEntry_free(GWEN_STRINGLISTENTRY *se)
+{
+  if (se) {
+    free(se->data);
+    GWEN_LIST_FINI(GWEN_STRINGLISTENTRY, se);
+    GWEN_FREE_OBJECT(se);
+  }
+}
+
+
+
+GWEN_STRINGLISTENTRY *_stringListEntry_dup(const GWEN_STRINGLISTENTRY *se)
+{
+  return se?GWEN_StringListEntry_new(se->data, 0):NULL;
+}
+
+
+
+int _compar_asc_nocase(const void *a, const void *b)
+{
+  const GWEN_STRINGLISTENTRY *e1=(const GWEN_STRINGLISTENTRY*)a;
+  const GWEN_STRINGLISTENTRY *e2=(const GWEN_STRINGLISTENTRY*)b;
+  const char *s1=e1?e1->data:NULL;
+  const char *s2=e2?e2->data:NULL;
+
+  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
+
+  if (s1 && s2)
+    return strcmp(s1, s2);
+  return 0;
+}
+
+
+
+int _compar_desc_nocase(const void *a, const void *b)
+{
+  const GWEN_STRINGLISTENTRY *e1=(const GWEN_STRINGLISTENTRY*)a;
+  const GWEN_STRINGLISTENTRY *e2=(const GWEN_STRINGLISTENTRY*)b;
+  const char *s1=e1?e1->data:NULL;
+  const char *s2=e2?e2->data:NULL;
+
+  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
+
+  if (s1 && s2)
+    return strcmp(s2, s1);
+  return 0;
+}
+
+
+
+int _compar_asc_case(const void *a, const void *b)
+{
+  const GWEN_STRINGLISTENTRY *e1=(const GWEN_STRINGLISTENTRY*)a;
+  const GWEN_STRINGLISTENTRY *e2=(const GWEN_STRINGLISTENTRY*)b;
+  const char *s1=e1?e1->data:NULL;
+  const char *s2=e2?e2->data:NULL;
+
+  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
+
+  if (s1 && s2)
+    return strcasecmp(s1, s2);
+  return 0;
+}
+
+
+
+int _compar_desc_case(const void *a, const void *b)
+{
+  const GWEN_STRINGLISTENTRY *e1=(const GWEN_STRINGLISTENTRY*)a;
+  const GWEN_STRINGLISTENTRY *e2=(const GWEN_STRINGLISTENTRY*)b;
+  const char *s1=e1?e1->data:NULL;
+  const char *s2=e2?e2->data:NULL;
+
+  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
+
+  if (s1 && s2)
+    return strcasecmp(s2, s1);
+  return 0;
+}
+
+
+
+int _compar_asc_int(const void *a, const void *b)
+{
+  const GWEN_STRINGLISTENTRY *e1=(const GWEN_STRINGLISTENTRY*)a;
+  const GWEN_STRINGLISTENTRY *e2=(const GWEN_STRINGLISTENTRY*)b;
+  const char *s1=e1?e1->data:NULL;
+  const char *s2=e2?e2->data:NULL;
+
+  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
+
+  if (s1 && s2) {
+    int i1, i2;
+
+    i1=atoi(s1);
+    i2=atoi(s2);
+    return (i1>i2) - (i1<i2);
+  }
+  return 0;
+}
+
+
+
+int _compar_desc_int(const void *a, const void *b)
+{
+  const GWEN_STRINGLISTENTRY *e1=(const GWEN_STRINGLISTENTRY*)a;
+  const GWEN_STRINGLISTENTRY *e2=(const GWEN_STRINGLISTENTRY*)b;
+  const char *s1=e1?e1->data:NULL;
+  const char *s2=e2?e2->data:NULL;
+
+  DBG_ERROR(NULL, "Callback: %s, %s", s1, s2);
+
+  if (s1 && s2) {
+    int i1, i2;
+
+    i1=atoi(s1);
+    i2=atoi(s2);
+    return (i2>i1) - (i2<i1);
+  }
+  return 0;
+}
+
+
 #include "stringlist-t.c"
+
 

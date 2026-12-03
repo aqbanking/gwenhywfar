@@ -47,11 +47,8 @@ typedef enum {
 GWEN_STRINGLIST_SORT_MODE;
 
 
-typedef struct GWEN_STRINGLISTENTRYSTRUCT GWEN_STRINGLISTENTRY;
-
-
-typedef struct GWEN_STRINGLISTSTRUCT GWEN_STRINGLIST;
-
+typedef struct GWEN_STRINGLISTENTRY GWEN_STRINGLISTENTRY;
+typedef struct GWEN_STRINGLIST GWEN_STRINGLIST;
 
 GWENHYWFAR_API GWEN_STRINGLIST *GWEN_StringList_new(void);
 
@@ -105,7 +102,7 @@ void GWEN_StringList_SetSenseCase(GWEN_STRINGLIST *sl, int i);
  * @param sl string list
  * @param i if 0 then reference counters are honoured
  */
-GWENHYWFAR_API
+GWENHYWFAR_API GWEN_DEPRECATED
 void GWEN_StringList_SetIgnoreRefCount(GWEN_STRINGLIST *sl, int i);
 
 /**
