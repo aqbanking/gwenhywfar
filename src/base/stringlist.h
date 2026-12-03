@@ -1,9 +1,6 @@
 /***************************************************************************
- $RCSfile$
- -------------------
- cvs         : $Id$
  begin       : Thu Apr 03 2003
- copyright   : (C) 2003 by Martin Preuss
+ copyright   : (C) 2026 by Martin Preuss
  email       : martin@libchipcard.de
 
  ***************************************************************************
@@ -39,9 +36,9 @@ extern "C" {
 
 
 typedef enum {
-  /** case-insensitive, i.e. using strcasecmp(3). */
+  /** case-sensitive, i.e. using strcmp (without "case"). */
   GWEN_StringList_SortModeNoCase=0,
-  /** case-sensitive, i.e. using strcmp(3). */
+  /** case-insensitive, i.e. using strcasecmp (with "case" in function name, this is rather misleading, but historic). */
   GWEN_StringList_SortModeCase,
   /** handle string list entries as integers (-> correct sorting of ASCII
    * coded values like "10", "1") */
