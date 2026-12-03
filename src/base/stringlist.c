@@ -925,4 +925,5 @@ void GWEN_StringList_AppendStringList(GWEN_STRINGLIST *slDest, const GWEN_STRING
 }
 
 
+#include "stringlist-t.c"
 

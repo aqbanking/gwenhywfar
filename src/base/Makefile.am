@@ -29,6 +29,7 @@ EXTRA_DIST=$(typefiles) \
   simpleptrlist-t.c simpleptrlist-t.h \
   idlist64-t.c idlist64-t.h \
   buffer-t.c buffer-t.h \
+  stringlist-t.c stringlist-t.h \
   quicksort-t.c quicksort-t.h \
   sort_r.h
 
