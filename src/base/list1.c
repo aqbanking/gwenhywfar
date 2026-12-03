@@ -30,6 +30,17 @@
 #include "list1_p.h"
 #include <gwenhywfar/misc.h>
 #include <gwenhywfar/debug.h>
+#include <gwenhywfar/quicksort.h>
+
+
+
+
+static void _toFixedArray(GWEN_LIST1 *l, void **entryArray, uint32_t count);
+static void _fromFixedArray(GWEN_LIST1 *l, void **entryArray, uint32_t count);
+
+
+
+
 
 
 static int GWENHYWFAR_CB GWEN_List1__defaultSortFn(GWEN_UNUSED const void *a, GWEN_UNUSED const void *b,
@@ -488,6 +499,69 @@ void GWEN_List1_Sort(GWEN_LIST1 *l, int ascending)
 
   free(tmpEntries);
   GWEN_List1_SortCtx_free(sortContext);
+}
+
+
+
+
+
+
+
+
+void GWEN_List1_SortWithFunction(GWEN_LIST1 *l, GWEN_LIST1_SORT_FN2 fn, void *arg)
+{
+  if (l->count>0) {
+    void **entryArray;
+    uint32_t count;
+
+    count=l->count;
+
+    entryArray=malloc((count+1)* sizeof(void*));
+    if (entryArray) {
+      _toFixedArray(l, entryArray, count);
+      GWEN_QuickSort(entryArray, count, sizeof(void*), fn, arg);
+      _fromFixedArray(l, entryArray, count);
+    }
+  }
+}
+
+
+
+void _toFixedArray(GWEN_LIST1 *l, void **entryArray, uint32_t count)
+{
+  GWEN_LIST1_ELEMENT *sentry;
+  void **pCurrentEntry;
+  uint32_t i;
+
+  /* sort entries into a linear pointer list */
+  pCurrentEntry=entryArray;
+  i=count;
+  sentry=l->firstElement;
+  while(i>0 && sentry) {
+    *(pCurrentEntry++)=sentry->data;
+    i--;
+    sentry=sentry->nextElement;
+  } /* while */
+  *pCurrentEntry=NULL;
+}
+
+
+
+void _fromFixedArray(GWEN_LIST1 *l, void **entryArray, uint32_t count)
+{
+  GWEN_LIST1_ELEMENT *sentry;
+  void **pCurrentEntry;
+  uint32_t i;
+
+  /* sort entries into a linear pointer list */
+  pCurrentEntry=entryArray;
+  i=count;
+  sentry=l->firstElement;
+  while(i>0 && sentry) {
+    sentry->data=*(pCurrentEntry++);
+    i--;
+    sentry=sentry->nextElement;
+  } /* while */
 }
 
 
