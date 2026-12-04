@@ -78,19 +78,19 @@ int GWEN_DB_UnescapeToBufferTolerant(const char *src, GWEN_BUFFER *buf)
 
     charHandled=0;
     if (*src=='&') {
-      if (strlen(src)>2) {
+      if (src[1] && src[2]) {
         unsigned char d1, d2;
         unsigned char c;
 
-        if (isxdigit((int)src[1]) && isxdigit((int)src[2])) {
-          /* skip '%' */
+        if (isxdigit((unsigned char)src[1]) && isxdigit((unsigned char)src[2])) {
+          /* skip '&' */
           src++;
           /* read first digit */
-          d1=(unsigned char)(toupper(*src));
+          d1=(unsigned char)(toupper((unsigned char)*src));
 
           /* get second digit */
           src++;
-          d2=(unsigned char)(toupper(*src));
+          d2=(unsigned char)(toupper((unsigned char)*src));
           /* compute character */
           d1-='0';
           if (d1>9)
@@ -873,6 +873,12 @@ int GWEN_DB_ReadFromFastBuffer(GWEN_DB_NODE *n,
           if (*p=='{') {
             GWEN_DB_NODE *newGr;
 
+            if (level>=256) {
+              DBG_ERROR(GWEN_LOGDOMAIN, "DB group nesting depth exceeds maximum (256)");
+              GWEN_Buffer_free(tbuf);
+              GWEN_Buffer_free(lbuf);
+              return GWEN_ERROR_BAD_DATA;
+            }
             /* found start of group */
             *p1end=0;
             rv=GWEN_DB_UnescapeToBufferTolerant((const char *)p1begin, tbuf);
@@ -1043,10 +1049,17 @@ int GWEN_DB_ReadFromString(GWEN_DB_NODE *n,
   GWEN_SYNCIO *sio;
   int rv;
 
-  if (len==0)
-    len=strlen(str);
+  if (!n || !str || len<0)
+    return GWEN_ERROR_INVALID;
 
-  sio=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *) str, len);
+  if (len==0) {
+    size_t slen=strlen(str);
+    if (slen>(size_t)((uint32_t)-1))
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    len=(int)slen;
+  }
+
+  sio=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *) str, (uint32_t)len);
   rv=GWEN_DB_ReadFromIo(n, sio, dbflags);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
