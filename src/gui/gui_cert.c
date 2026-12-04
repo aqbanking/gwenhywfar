@@ -118,6 +118,7 @@ int GWENHYWFAR_CB GWEN_Gui_CheckCertBuiltIn(GWEN_UNUSED GWEN_GUI *gui,
   status=GWEN_SslCertDescr_GetStatusText(cd);
   //ipAddr=GWEN_SslCertDescr_GetIpAddress(cd);
 
+  unknown=I18N("unknown");
   ti=GWEN_SslCertDescr_GetNotBefore(cd);
   if (ti) {
     GWEN_BUFFER *tbuf;
@@ -132,9 +133,13 @@ int GWENHYWFAR_CB GWEN_Gui_CheckCertBuiltIn(GWEN_UNUSED GWEN_GUI *gui,
     if (GWEN_Time_toString(ti, I18N("YYYY/MM/DD hh:mm:ss"), tbuf)) {
       DBG_ERROR(GWEN_LOGDOMAIN,
                 "Could not convert beforeDate to string");
-      abort();
+      strncpy(dbuffer1, unknown, sizeof(dbuffer1)-1);
+      dbuffer1[sizeof(dbuffer1)-1]=0;
     }
-    strncpy(dbuffer1, GWEN_Buffer_GetStart(tbuf), sizeof(dbuffer1)-1);
+    else {
+      strncpy(dbuffer1, GWEN_Buffer_GetStart(tbuf), sizeof(dbuffer1)-1);
+      dbuffer1[sizeof(dbuffer1)-1]=0;
+    }
     GWEN_Buffer_free(tbuf);
   }
 
@@ -146,9 +151,13 @@ int GWENHYWFAR_CB GWEN_Gui_CheckCertBuiltIn(GWEN_UNUSED GWEN_GUI *gui,
     if (GWEN_Time_toString(ti, I18N("YYYY/MM/DD hh:mm:ss"), tbuf)) {
       DBG_ERROR(GWEN_LOGDOMAIN,
                 "Could not convert untilDate to string");
-      abort();
+      strncpy(dbuffer2, unknown, sizeof(dbuffer2)-1);
+      dbuffer2[sizeof(dbuffer2)-1]=0;
     }
-    strncpy(dbuffer2, GWEN_Buffer_GetStart(tbuf), sizeof(dbuffer2)-1);
+    else {
+      strncpy(dbuffer2, GWEN_Buffer_GetStart(tbuf), sizeof(dbuffer2)-1);
+      dbuffer2[sizeof(dbuffer2)-1]=0;
+    }
     GWEN_Buffer_free(tbuf);
   }
 
@@ -161,7 +170,6 @@ int GWENHYWFAR_CB GWEN_Gui_CheckCertBuiltIn(GWEN_UNUSED GWEN_GUI *gui,
     statusOff="</font>";
   }
 
-  unknown=I18N("unknown");
   commonName=GWEN_SslCertDescr_GetCommonName(cd);
   if (!commonName)
     commonName=unknown;
@@ -180,6 +188,12 @@ int GWENHYWFAR_CB GWEN_Gui_CheckCertBuiltIn(GWEN_UNUSED GWEN_GUI *gui,
   stateOrProvinceName=GWEN_SslCertDescr_GetStateOrProvinceName(cd);
   if (!stateOrProvinceName)
     stateOrProvinceName=unknown;
+  if (!hashMd5)
+    hashMd5=unknown;
+  if (!hashSha1)
+    hashSha1=unknown;
+  if (!hashSha512)
+    hashSha512=unknown;
   if (!status)
     status=unknown;
 
