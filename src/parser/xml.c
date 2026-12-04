@@ -157,15 +157,51 @@ GWEN_XMLNODE *GWEN_XMLNode_new(GWEN_XMLNODE_TYPE t, const char *data)
 
 void GWEN_XMLNode_free(GWEN_XMLNODE *n)
 {
-  if (n) {
-    GWEN_LIST_FINI(GWEN_XMLNODE, n);
-    GWEN_XMLProperty_freeAll(n->properties);
-    GWEN_Memory_dealloc(n->nameSpace);
-    GWEN_Memory_dealloc(n->data);
-    GWEN_XMLNode_List_free(n->headers);
-    GWEN_XMLNode_List_free(n->children);
-    GWEN_XMLNode_NameSpace_List_free(n->nameSpaces);
-    GWEN_FREE_OBJECT(n);
+  GWEN_XMLNODE *stack;
+
+  if (!n)
+    return;
+
+  /* Iteratively free the tree using n->parent as an intrusive worklist to avoid stack exhaustion */
+  GWEN_LIST_FINI(GWEN_XMLNODE, n);
+  n->parent=NULL;
+  stack=n;
+
+  while (stack) {
+    GWEN_XMLNODE *curr;
+    GWEN_XMLNODE *child;
+
+    curr=stack;
+    stack=curr->parent;
+    curr->parent=NULL;
+
+    if (curr->headers) {
+      while ((child=GWEN_XMLNode_List_First(curr->headers))) {
+        GWEN_XMLNode_List_Del(child);
+        GWEN_LIST_FINI(GWEN_XMLNODE, child);
+        child->parent=stack;
+        stack=child;
+      }
+      GWEN_XMLNode_List_free(curr->headers);
+      curr->headers=NULL;
+    }
+
+    if (curr->children) {
+      while ((child=GWEN_XMLNode_List_First(curr->children))) {
+        GWEN_XMLNode_List_Del(child);
+        GWEN_LIST_FINI(GWEN_XMLNODE, child);
+        child->parent=stack;
+        stack=child;
+      }
+      GWEN_XMLNode_List_free(curr->children);
+      curr->children=NULL;
+    }
+
+    GWEN_XMLProperty_freeAll(curr->properties);
+    GWEN_Memory_dealloc(curr->nameSpace);
+    GWEN_Memory_dealloc(curr->data);
+    GWEN_XMLNode_NameSpace_List_free(curr->nameSpaces);
+    GWEN_FREE_OBJECT(curr);
   }
 }
 
@@ -1551,12 +1587,14 @@ int GWEN_XMLNode__CheckNameSpaceDecls1(GWEN_XMLNODE *n,
   pr=n->properties;
   while (pr) {
     GWEN_XMLPROPERTY *prNext;
+    const char *prVal;
 
     prNext=pr->next;
-    if (strcasecmp(pr->name, "xmlns")==0) {
+    prVal=pr->value ? pr->value : "";
+    if (pr->name && strcasecmp(pr->name, "xmlns")==0) {
       /* default namespace changed ? */
       if (localNameSpace) {
-        if (strcasecmp(pr->value, localNameSpace)==0) {
+        if (strcasecmp(prVal, localNameSpace)==0) {
           /* already mentioned name space, remove duplicate property */
           GWEN_XMLProperty_del(pr, &n->properties);
           GWEN_XMLProperty_free(pr);
@@ -1564,11 +1602,11 @@ int GWEN_XMLNode__CheckNameSpaceDecls1(GWEN_XMLNODE *n,
         else {
           /* current namespace changed */
           GWEN_Memory_dealloc(localNameSpace);
-          localNameSpace=GWEN_Memory_strdup(pr->value);
+          localNameSpace=GWEN_Memory_strdup(prVal);
         }
       }
       else if (currentNameSpace) {
-        if (strcasecmp(pr->value, currentNameSpace)==0) {
+        if (strcasecmp(prVal, currentNameSpace)==0) {
           /* already active name space, remove property */
           GWEN_XMLProperty_del(pr, &n->properties);
           GWEN_XMLProperty_free(pr);
@@ -1576,16 +1614,16 @@ int GWEN_XMLNode__CheckNameSpaceDecls1(GWEN_XMLNODE *n,
         else {
           /* current namespace changed */
           GWEN_Memory_dealloc(localNameSpace);
-          localNameSpace=GWEN_Memory_strdup(pr->value);
+          localNameSpace=GWEN_Memory_strdup(prVal);
         }
       }
       else {
         /* set current namespace */
         GWEN_Memory_dealloc(localNameSpace);
-        localNameSpace=GWEN_Memory_strdup(pr->value);
+        localNameSpace=GWEN_Memory_strdup(prVal);
       }
     }
-    else if (strncasecmp(pr->name, "xmlns:", 6)==0) {
+    else if (pr->name && strncasecmp(pr->name, "xmlns:", 6)==0) {
       const char *prefix;
       const char *x;
 
@@ -1599,9 +1637,12 @@ int GWEN_XMLNode__CheckNameSpaceDecls1(GWEN_XMLNODE *n,
 
         /* prefix already in use, check whether it is the same namespace */
         p=strchr(x, ':');
-        assert(p);
+        if (p==NULL) {
+          GWEN_Memory_dealloc(localNameSpace);
+          return -1;
+        }
         p++;
-        if (strcasecmp(p, pr->value)!=0) {
+        if (strcasecmp(p, prVal)!=0) {
           GWEN_BUFFER *xpath;
 
           /* same prefix, different namespace */
@@ -1611,6 +1652,7 @@ int GWEN_XMLNode__CheckNameSpaceDecls1(GWEN_XMLNODE *n,
                     "Redefinition of namespace prefix \"%s\" in \"%s\"",
                     prefix, GWEN_Buffer_GetStart(xpath));
           GWEN_Buffer_free(xpath);
+          GWEN_Memory_dealloc(localNameSpace);
           return -1;
         } /* if different namespace for same prefix */
         else {
@@ -1620,7 +1662,7 @@ int GWEN_XMLNode__CheckNameSpaceDecls1(GWEN_XMLNODE *n,
         }
       }
       else {
-        GWEN_XML_AddNameSpace(sl, prefix, pr->value);
+        GWEN_XML_AddNameSpace(sl, prefix, prVal);
       }
     }
     pr=prNext;
@@ -1838,35 +1880,45 @@ int GWEN_XMLNode_StripNamespaces(GWEN_XMLNODE *n)
 
       p=strchr(n->data, ':');
       if (p) {
-        int len=p-n->data;
+        size_t len=(size_t)(p-n->data);
         char *s;
 
-        n->nameSpace=(char *)GWEN_Memory_malloc(len);
-        assert(n->nameSpace);
-        memmove(n->nameSpace, n->data, len);
-        n->nameSpace[len-1]=0;
+        if (len>0) {
+          n->nameSpace=(char *)GWEN_Memory_malloc(len+1);
+          if (n->nameSpace==NULL)
+            return GWEN_ERROR_MEMORY_FULL;
+          memmove(n->nameSpace, n->data, len);
+          n->nameSpace[len]=0;
+        }
         s=GWEN_Memory_strdup(p+1);
-        free(n->data);
+        if (s==NULL)
+          return GWEN_ERROR_MEMORY_FULL;
+        GWEN_Memory_dealloc(n->data);
         n->data=s;
       }
     }
 
     pp=n->properties;
     while (pp) {
-      if (pp->nameSpace==0) {
+      if (pp->nameSpace==0 && pp->name) {
         char *p;
 
         p=strchr(pp->name, ':');
         if (p) {
-          int len=p-pp->name;
+          size_t len=(size_t)(p-pp->name);
           char *s;
 
-          pp->nameSpace=(char *)GWEN_Memory_malloc(len);
-          assert(pp->nameSpace);
-          memmove(pp->nameSpace, pp->name, len);
-          pp->nameSpace[len-1]=0;
+          if (len>0) {
+            pp->nameSpace=(char *)GWEN_Memory_malloc(len+1);
+            if (pp->nameSpace==NULL)
+              return GWEN_ERROR_MEMORY_FULL;
+            memmove(pp->nameSpace, pp->name, len);
+            pp->nameSpace[len]=0;
+          }
           s=GWEN_Memory_strdup(p+1);
-          free(pp->name);
+          if (s==NULL)
+            return GWEN_ERROR_MEMORY_FULL;
+          GWEN_Memory_dealloc(pp->name);
           pp->name=s;
         }
       }

@@ -5,6 +5,9 @@
 #endif
 
 #include <gwenhywfar/buffer.h>
+#include <gwenhywfar/gwentime.h>
+#include <gwenhywfar/xml.h>
+#include <gwenhywfar/xmlctx.h>
 #include <gwenhywfar/base64.h>
 #include <gwenhywfar/debug.h>
 #include <gwenhywfar/padd.h>
@@ -256,6 +259,149 @@ int check_constlist()
   return 0;
 }
 
+static int check_xml_and_time_bounds(void)
+{
+  const char nulDataXml[]="<doc>ab\0cd</doc>";
+  const char nulAttrXml[]="<doc a=\"x\0y\"/>";
+  const char nulCommentXml[]="<doc><!--a\0b--></doc>";
+  const char emptyEncXml[]="<?xml version=\"1.0\" encoding=\"\"?><doc/>";
+  const char bareEncXml[]="<?xml version=\"1.0\" encoding?><doc/>";
+  const char nsXml[]="<root><:bare :attr=\"1\"/><ns:tag ns:attr=\"2\"/></root>";
+  GWEN_XMLNODE *doc;
+  GWEN_XMLNODE *root;
+  GWEN_XMLNODE *node;
+  GWEN_XML_CONTEXT *ctx;
+  GWEN_BUFFER *deepXml;
+  GWEN_TIME *ti;
+  int i;
+
+  /* Embedded NUL bytes in XML data/attr/comment must fail cleanly without OOB read */
+  doc=GWEN_XMLNode_fromString(nulDataXml, (int)(sizeof(nulDataXml)-1), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+  doc=GWEN_XMLNode_fromString(nulAttrXml, (int)(sizeof(nulAttrXml)-1), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+  doc=GWEN_XMLNode_fromString(nulCommentXml, (int)(sizeof(nulCommentXml)-1), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+
+  /* GWEN_XMLNode_fromString must reject NULL / negative / empty input safely and parse valid XML */
+  ASSERT(GWEN_XMLNode_fromString(NULL, 10, GWEN_XML_FLAGS_DEFAULT)==NULL);
+  ASSERT(GWEN_XMLNode_fromString("<doc/>", -1, GWEN_XML_FLAGS_DEFAULT)==NULL);
+  ASSERT(GWEN_XMLNode_fromString("", 0, GWEN_XML_FLAGS_DEFAULT)==NULL);
+  doc=GWEN_XMLNode_fromString("<ok/>", 5, GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc!=NULL);
+  GWEN_XMLNode_free(doc);
+
+  /* GWEN_XMLContext_ReadFromString must NOT pass trailing NUL byte to XML reader */
+  doc=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, "doc");
+  ASSERT(doc!=NULL);
+  ctx=GWEN_XmlCtxStore_new(doc, GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(ctx!=NULL);
+  ASSERT(GWEN_XMLContext_ReadFromString(ctx, "<root><item>ok</item></root>")==0);
+  GWEN_XmlCtx_free(ctx);
+  root=GWEN_XMLNode_FindFirstTag(doc, "root", NULL, NULL);
+  ASSERT(root!=NULL);
+  node=GWEN_XMLNode_FindFirstTag(root, "item", NULL, NULL);
+  ASSERT(node!=NULL);
+  GWEN_XMLNode_free(doc);
+
+  /* Tolerant end-tag recovery must tolerate ancestor nodes with NULL data */
+  doc=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, NULL);
+  ASSERT(doc!=NULL);
+  ctx=GWEN_XmlCtxStore_new(doc, GWEN_XML_FLAGS_DEFAULT | GWEN_XML_FLAGS_TOLERANT_ENDTAGS);
+  ASSERT(ctx!=NULL);
+  ASSERT(GWEN_XMLContext_ReadFromString(ctx, "<a><b></c>")<0);
+  GWEN_XmlCtx_free(ctx);
+  GWEN_XMLNode_free(doc);
+
+  /* NormalizeNameSpaces must handle valueless xmlns / xmlns:p properties without NULL deref */
+  doc=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, "root");
+  ASSERT(doc!=NULL);
+  GWEN_XMLNode_SetProperty(doc, "xmlns", NULL);
+  GWEN_XMLNode_SetProperty(doc, "xmlns:p", NULL);
+  node=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, "child");
+  ASSERT(node!=NULL);
+  GWEN_XMLNode_SetProperty(node, "xmlns", NULL);
+  GWEN_XMLNode_SetProperty(node, "xmlns:p", NULL);
+  GWEN_XMLNode_AddChild(doc, node);
+  ASSERT(GWEN_XMLNode_NormalizeNameSpaces(doc)==0);
+  GWEN_XMLNode_free(doc);
+
+  /* Deep XML nesting must be rejected cleanly by depth cap without stack exhaustion */
+  deepXml=GWEN_Buffer_new(0, 4096, 0, 1);
+  ASSERT(deepXml!=NULL);
+  for (i=0; i<300; i++)
+    GWEN_Buffer_AppendString(deepXml, "<a>");
+  for (i=0; i<300; i++)
+    GWEN_Buffer_AppendString(deepXml, "</a>");
+  doc=GWEN_XMLNode_fromString(GWEN_Buffer_GetStart(deepXml),
+                              (int)GWEN_Buffer_GetUsedBytes(deepXml),
+                              GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+  GWEN_Buffer_free(deepXml);
+
+  /* Programmatically constructed deep XML trees must free iteratively without stack overflow */
+  doc=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, "root");
+  ASSERT(doc!=NULL);
+  root=doc;
+  for (i=0; i<5000; i++) {
+    node=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, "n");
+    ASSERT(node!=NULL);
+    GWEN_XMLNode_AddChild(root, node);
+    root=node;
+  }
+  GWEN_XMLNode_free(doc);
+
+  /* Empty or valueless <?xml encoding?> header attributes must not NULL-deref */
+  doc=GWEN_XMLNode_fromString(emptyEncXml, (int)strlen(emptyEncXml), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc!=NULL);
+  GWEN_XMLNode_free(doc);
+  doc=GWEN_XMLNode_fromString(bareEncXml, (int)strlen(bareEncXml), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc!=NULL);
+  GWEN_XMLNode_free(doc);
+
+  /* StripNamespaces must handle leading ':' safely and preserve full namespace prefix */
+  doc=GWEN_XMLNode_fromString(nsXml, (int)strlen(nsXml), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc!=NULL);
+  ASSERT(GWEN_XMLNode_StripNamespaces(doc)==0);
+  root=GWEN_XMLNode_FindFirstTag(doc, "root", NULL, NULL);
+  ASSERT(root!=NULL);
+  node=GWEN_XMLNode_FindFirstTag(root, "bare", NULL, NULL);
+  ASSERT(node!=NULL);
+  ASSERT(GWEN_XMLNode_GetNamespace(node)==NULL);
+  ASSERT(strcmp(GWEN_XMLNode_GetProperty(node, "attr", ""), "1")==0);
+  node=GWEN_XMLNode_FindFirstTag(root, "tag", NULL, NULL);
+  ASSERT(node!=NULL);
+  ASSERT(GWEN_XMLNode_GetNamespace(node)!=NULL);
+  ASSERT(strcmp(GWEN_XMLNode_GetNamespace(node), "ns")==0);
+  ASSERT(strcmp(GWEN_XMLNode_GetProperty(node, "attr", ""), "2")==0);
+  GWEN_XMLNode_free(doc);
+
+  /* GWEN_Time must reject out-of-range dates/months/years cleanly without OOB or abort */
+  ASSERT(GWEN_Time_fromUtcString("20269901-00:00:00", "YYYYMMDD-hh:mm:ss")==NULL);
+  ASSERT(GWEN_Time_fromUtcString("20260001-00:00:00", "YYYYMMDD-hh:mm:ss")==NULL);
+  ASSERT(GWEN_Time_fromUtcString("20260229-00:00:00", "YYYYMMDD-hh:mm:ss")==NULL);
+  ASSERT(GWEN_Time_fromUtcString("19691231-23:59:59", "YYYYMMDD-hh:mm:ss")==NULL);
+  ASSERT(GWEN_Time_fromUtcString("21060207-06:28:16", "YYYYMMDD-hh:mm:ss")==NULL);
+  ASSERT(GWEN_Time_new(2026, 98, 1, 0, 0, 0, 1)==NULL);
+  ASSERT(GWEN_Time_new(2026, -1, 1, 0, 0, 0, 1)==NULL);
+  ASSERT(GWEN_Time_new(1969, 11, 31, 23, 59, 59, 0)==NULL);
+
+  /* Valid dates including leap day and uint32 max boundary must still succeed */
+  ti=GWEN_Time_fromUtcString("20240229-12:34:56", "YYYYMMDD-hh:mm:ss");
+  ASSERT(ti!=NULL);
+  GWEN_Time_free(ti);
+  ti=GWEN_Time_fromUtcString("19700101-00:00:00", "YYYYMMDD-hh:mm:ss");
+  ASSERT(ti!=NULL);
+  ASSERT(GWEN_Time_Seconds(ti)==0);
+  GWEN_Time_free(ti);
+  ti=GWEN_Time_fromUtcString("21060207-06:28:15", "YYYYMMDD-hh:mm:ss");
+  ASSERT(ti!=NULL);
+  ASSERT(GWEN_Time_Seconds(ti)==0xffffffffu);
+  GWEN_Time_free(ti);
+
+  return 0;
+}
+
 void *printfunc(const char *s, void *u)
 {
   const char *pathname = u;
@@ -420,7 +566,8 @@ int main(int argc, char **argv)
     cmd="check";
 
   if (strcasecmp(cmd, "check")==0) {
-    rv=check1() ||
+    rv=check_xml_and_time_bounds() ||
+       check1() ||
        check2() ||
        test_gui(0) ||
        check_directory() ||
