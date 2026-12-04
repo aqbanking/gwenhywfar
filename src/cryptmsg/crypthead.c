@@ -35,12 +35,25 @@ GWEN_CRYPTHEAD *GWEN_CryptHead_new(void)
 
 
 
+static void _cryptHeadWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
+
+
+
 void GWEN_CryptHead_free(GWEN_CRYPTHEAD *ch)
 {
   if (ch) {
     free(ch->keyName);
-    if (ch->pKey &&ch->lKey)
+    if (ch->pKey) {
+      if (ch->lKey)
+        _cryptHeadWipeMem(ch->pKey, ch->lKey);
       free(ch->pKey);
+    }
     GWEN_FREE_OBJECT(ch);
   }
 }
@@ -80,7 +93,13 @@ GWEN_CRYPTHEAD *GWEN_CryptHead_fromBuffer(const uint8_t *p, uint32_t l)
         switch (GWEN_Tag16_GetTagType(subtag)) {
 
         case GWEN_CRYPTHEAD_TLV_KEYNAME:
-          ch->keyName=(char *)malloc(subtagLen+1);
+          free(ch->keyName);
+          ch->keyName=(char *)malloc((size_t)subtagLen+1);
+          if (ch->keyName==NULL) {
+            GWEN_Tag16_free(subtag);
+            GWEN_CryptHead_free(ch);
+            return NULL;
+          }
           memmove(ch->keyName, subtagPtr, subtagLen);
           ch->keyName[subtagLen]=0;
           break;
@@ -108,11 +127,21 @@ GWEN_CRYPTHEAD *GWEN_CryptHead_fromBuffer(const uint8_t *p, uint32_t l)
           break;
 
         case GWEN_CRYPTHEAD_TLV_KEY:
-          ch->pKey=(uint8_t *)malloc(subtagLen);
           if (ch->pKey) {
-            memmove(ch->pKey, subtagPtr, subtagLen);
-            ch->lKey=subtagLen;
+            if (ch->lKey)
+              _cryptHeadWipeMem(ch->pKey, ch->lKey);
+            free(ch->pKey);
+            ch->pKey=NULL;
+            ch->lKey=0;
           }
+          ch->pKey=(uint8_t *)malloc(subtagLen);
+          if (ch->pKey==NULL) {
+            GWEN_Tag16_free(subtag);
+            GWEN_CryptHead_free(ch);
+            return NULL;
+          }
+          memmove(ch->pKey, subtagPtr, subtagLen);
+          ch->lKey=subtagLen;
           break;
 
         case GWEN_CRYPTHEAD_TLV_CRYPTPROFILE:
@@ -174,6 +203,8 @@ int GWEN_CryptHead_toBuffer(const GWEN_CRYPTHEAD *ch, GWEN_BUFFER *buf, uint8_t 
 
   /* write size */
   l=GWEN_Buffer_GetPos(buf)-pos-2;
+  if (l>0xffffU)
+    return GWEN_ERROR_BUFFER_OVERFLOW;
   p=(uint8_t *)GWEN_Buffer_GetStart(buf)+pos;
   *(p++)=l & 0xff;
   *p=(l>>8) & 0xff;
@@ -270,17 +301,19 @@ uint32_t GWEN_CryptHead_GetKeyLen(const GWEN_CRYPTHEAD *ch)
 void GWEN_CryptHead_SetKey(GWEN_CRYPTHEAD *ch, const uint8_t *p, uint32_t l)
 {
   assert(ch);
-  if (ch->pKey && ch->lKey)
+  if (ch->pKey) {
+    if (ch->lKey)
+      _cryptHeadWipeMem(ch->pKey, ch->lKey);
     free(ch->pKey);
-  if (p && l) {
-    ch->pKey=(uint8_t *)malloc(l);
-    assert(ch->pKey);
-    memmove(ch->pKey, p, l);
-    ch->lKey=l;
-  }
-  else {
     ch->pKey=NULL;
     ch->lKey=0;
+  }
+  if (p && l) {
+    ch->pKey=(uint8_t *)malloc(l);
+    if (ch->pKey) {
+      memmove(ch->pKey, p, l);
+      ch->lKey=l;
+    }
   }
 }
 

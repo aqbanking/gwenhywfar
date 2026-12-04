@@ -48,6 +48,29 @@
 
 
 
+static void _passwdStoreWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
+
+
+
+static void _passwdStoreWipeBuf(GWEN_BUFFER *buf)
+{
+  if (buf) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t n=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s && n)
+      _passwdStoreWipeMem(s, n);
+  }
+}
+
+
+
 GWEN_PASSWD_STORE *GWEN_PasswordStore_new(const char *fname)
 {
   GWEN_PASSWD_STORE *sto;
@@ -65,7 +88,7 @@ GWEN_PASSWD_STORE *GWEN_PasswordStore_new(const char *fname)
 void GWEN_PasswordStore_free(GWEN_PASSWD_STORE *sto)
 {
   if (sto) {
-    memset(sto->pw, 0, sizeof(sto->pw));
+    _passwdStoreWipeMem(sto->pw, sizeof(sto->pw));
     if (sto->dbPasswords) {
       GWEN_DB_ModifyBranchFlagsDown(sto->dbPasswords, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
       GWEN_DB_Group_free(sto->dbPasswords);
@@ -81,7 +104,7 @@ void GWEN_PasswordStore_free(GWEN_PASSWD_STORE *sto)
 void GWEN_PasswordStore_ClearStoragePasswd(GWEN_PASSWD_STORE *sto)
 {
   assert(sto);
-  memset(sto->pw, 0, GWEN_PASSWDSTORE_PWLEN);
+  _passwdStoreWipeMem(sto->pw, sizeof(sto->pw));
   if (sto->dbPasswords) {
     GWEN_DB_ModifyBranchFlagsDown(sto->dbPasswords, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
     GWEN_DB_Group_free(sto->dbPasswords);
@@ -179,6 +202,12 @@ static int writeFile(const char *fname, const char *p, int len)
   if (fd==-1) {
     DBG_ERROR(GWEN_LOGDOMAIN, "open(%s): %s",
               fname, strerror(errno));
+    return GWEN_ERROR_IO;
+  }
+  if (fchmod(fd, S_IRUSR|S_IWUSR)!=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "fchmod(%s): %s",
+              fname, strerror(errno));
+    close(fd);
     return GWEN_ERROR_IO;
   }
   f=fdopen(fd, "wb");
@@ -346,7 +375,7 @@ static int GWEN_PasswordStore_ReadDecryptFile(GWEN_PASSWD_STORE *sto, GWEN_BUFFE
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       /* error, reset password */
-      memset(sto->pw, 0, sizeof(sto->pw));
+      _passwdStoreWipeMem(sto->pw, sizeof(sto->pw));
     }
     else {
       /* check and remove hash */
@@ -480,6 +509,7 @@ static int GWEN_PasswordStore_EncryptWriteFile(GWEN_PASSWD_STORE *sto, const uin
   rv=GWEN_PasswordStore_Digest((const uint8_t *) sec, len, tbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _passwdStoreWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     GWEN_Buffer_free(sbuf);
     return rv;
@@ -494,11 +524,12 @@ static int GWEN_PasswordStore_EncryptWriteFile(GWEN_PASSWD_STORE *sto, const uin
                               GWEN_PASSWDSTORE_CRYPT_ITERATIONS);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _passwdStoreWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     GWEN_Buffer_free(sbuf);
     return rv;
   }
-  GWEN_Buffer_OverwriteContent(tbuf, 0);
+  _passwdStoreWipeBuf(tbuf);
   GWEN_Buffer_free(tbuf);
 
   /* write file */
@@ -529,6 +560,7 @@ static int GWEN_PasswordStore_ReadFile(GWEN_PASSWD_STORE *sto)
   rv=GWEN_PasswordStore_ReadDecryptFile(sto, tbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _passwdStoreWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
@@ -543,13 +575,14 @@ static int GWEN_PasswordStore_ReadFile(GWEN_PASSWD_STORE *sto)
                             GWEN_DB_FLAGS_DEFAULT);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-    GWEN_Buffer_OverwriteContent(tbuf, 0);
+    _passwdStoreWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
+    GWEN_PasswordStore_SafeFreeDb(sto);
     return rv;
   }
   GWEN_DB_ModifyBranchFlagsDown(sto->dbPasswords, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
 
-  GWEN_Buffer_OverwriteContent(tbuf, 0);
+  _passwdStoreWipeBuf(tbuf);
   GWEN_Buffer_free(tbuf);
   return 0;
 }
@@ -566,7 +599,7 @@ static int GWEN_PasswordStore_WriteFile(GWEN_PASSWD_STORE *sto)
     rv=GWEN_DB_WriteToBuffer(sto->dbPasswords, tbuf, GWEN_DB_FLAGS_DEFAULT);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-      GWEN_Buffer_OverwriteContent(tbuf, 0);
+      _passwdStoreWipeBuf(tbuf);
       GWEN_Buffer_free(tbuf);
       return rv;
     }
@@ -576,12 +609,12 @@ static int GWEN_PasswordStore_WriteFile(GWEN_PASSWD_STORE *sto)
                                            GWEN_Buffer_GetUsedBytes(tbuf));
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-      GWEN_Buffer_OverwriteContent(tbuf, 0);
+      _passwdStoreWipeBuf(tbuf);
       GWEN_Buffer_free(tbuf);
       return rv;
     }
 
-    GWEN_Buffer_OverwriteContent(tbuf, 0);
+    _passwdStoreWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     return 0;
   }
@@ -667,6 +700,7 @@ int GWEN_PasswordStore_SetPassword(GWEN_PASSWD_STORE *sto, const char *token, co
   rs=GWEN_FSLock_Lock(lck, 60*1000, 0);
   if (rs!=GWEN_FSLock_ResultOk) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rs);
+    GWEN_FSLock_free(lck);
     return GWEN_ERROR_IO;
   }
 
@@ -695,6 +729,7 @@ int GWEN_PasswordStore_SetPassword(GWEN_PASSWD_STORE *sto, const char *token, co
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     GWEN_FSLock_Unlock(lck);
     GWEN_FSLock_free(lck);
+    GWEN_PasswordStore_SafeFreeDb(sto);
     return rv;
   }
 
@@ -704,6 +739,7 @@ int GWEN_PasswordStore_SetPassword(GWEN_PASSWD_STORE *sto, const char *token, co
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     GWEN_FSLock_Unlock(lck);
     GWEN_FSLock_free(lck);
+    GWEN_PasswordStore_SafeFreeDb(sto);
     return rv;
   }
 
@@ -738,6 +774,7 @@ int GWEN_PasswordStore_GetPassword(GWEN_PASSWD_STORE *sto, const char *token, ch
   rs=GWEN_FSLock_Lock(lck, 60*1000, 0);
   if (rs!=GWEN_FSLock_ResultOk) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rs);
+    GWEN_FSLock_free(lck);
     return GWEN_ERROR_IO;
   }
 
@@ -758,6 +795,7 @@ int GWEN_PasswordStore_GetPassword(GWEN_PASSWD_STORE *sto, const char *token, ch
   rv=GWEN_PasswordStore__GetPassword(sto, token, buffer, minLen, maxLen);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_PasswordStore_SafeFreeDb(sto);
     return rv;
   }
 
@@ -789,6 +827,7 @@ int GWEN_PasswordStore_GetTokenList(GWEN_PASSWD_STORE *sto, GWEN_STRINGLIST *sl)
   rs=GWEN_FSLock_Lock(lck, 60*1000, 0);
   if (rs!=GWEN_FSLock_ResultOk) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rs);
+    GWEN_FSLock_free(lck);
     return GWEN_ERROR_IO;
   }
 

@@ -97,13 +97,24 @@ int GWENHYWFAR_CB GWEN_Crypt_KeySym_Decipher(GWEN_CRYPT_KEY *k,
 
 
 
+static void _keySymWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
+
+
+
 void GWENHYWFAR_CB GWEN_Crypt_KeySym_freeData(GWEN_UNUSED void *bp, void *p)
 {
   GWEN_CRYPT_KEY_SYM *xk;
 
   xk=(GWEN_CRYPT_KEY_SYM *) p;
-  if (xk->keyData && xk->keyLen) {
-    memset(xk->keyData, 0, xk->keyLen);
+  if (xk->keyData) {
+    if (xk->keyLen)
+      _keySymWipeMem(xk->keyData, xk->keyLen);
     free(xk->keyData);
   }
   xk->keyData=NULL;
@@ -169,8 +180,14 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeySym_Generate(GWEN_CRYPT_CRYPTALGOID cryptAlgoId, i
   gcry_error_t err;
   enum gcry_random_level q;
 
+  if (keySize<=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid symmetric key size (%d)", keySize);
+    return NULL;
+  }
+
   k=GWEN_Crypt_Key_new(cryptAlgoId, keySize);
-  assert(k);
+  if (k==NULL)
+    return NULL;
   GWEN_NEW_OBJECT(GWEN_CRYPT_KEY_SYM, xk);
   GWEN_INHERIT_SETDATA(GWEN_CRYPT_KEY, GWEN_CRYPT_KEY_SYM, k, xk, GWEN_Crypt_KeySym_freeData);
   GWEN_Crypt_Key_SetEncipherFn(k, GWEN_Crypt_KeySym_Encipher);
@@ -202,11 +219,16 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeySym_Generate(GWEN_CRYPT_CRYPTALGOID cryptAlgoId, i
 
   while (1) {
     kbytes=keySize;
-    keyData=gcry_random_bytes(kbytes, q);
+    keyData=(uint8_t *)malloc((size_t)kbytes);
+    if (keyData==NULL) {
+      GWEN_Crypt_Key_free(k);
+      return NULL;
+    }
+    gcry_randomize(keyData, (size_t)kbytes, q);
 
     /* store key data */
     xk->keyData=keyData;
-    xk->keyLen=kbytes;
+    xk->keyLen=(uint32_t)kbytes;
 
     /* set key in algo */
     err=gcry_cipher_setkey(xk->algoHandle, xk->keyData, xk->keyLen);
@@ -224,7 +246,7 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeySym_Generate(GWEN_CRYPT_CRYPTALGOID cryptAlgoId, i
       break;
 
     /* try it again */
-    memset(xk->keyData, 0, xk->keyLen);
+    _keySymWipeMem(xk->keyData, xk->keyLen);
     free(xk->keyData);
     xk->keyData=NULL;
     xk->keyLen=0;
@@ -564,7 +586,7 @@ int GWEN_Crypt_KeySym_SetKeyData(GWEN_CRYPT_KEY *k, const uint8_t *kd, uint32_t 
   err=gcry_cipher_setkey(xk->algoHandle, xk->keyData, xk->keyLen);
   if (err) {
     DBG_INFO(GWEN_LOGDOMAIN, "gcry_cipher_setkey(): %s", gcry_strerror(err));
-    memset(xk->keyData, 0, xk->keyLen);
+    _keySymWipeMem(xk->keyData, xk->keyLen);
     free(xk->keyData);
     xk->keyData=NULL;
     xk->keyLen=0;

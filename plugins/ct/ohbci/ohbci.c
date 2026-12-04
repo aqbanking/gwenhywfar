@@ -229,15 +229,47 @@ GWEN_CRYPT_TOKEN *GWEN_Crypt_TokenOHBCI_new(GWEN_UNUSED GWEN_PLUGIN_MANAGER *pm,
 
 
 
+static void _ohbciWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
+
+
+
 void GWENHYWFAR_CB GWEN_Crypt_TokenOHBCI_FreeData(GWEN_UNUSED void *bp, void *p)
 {
   GWEN_CRYPT_TOKEN_OHBCI *lct;
 
   lct=(GWEN_CRYPT_TOKEN_OHBCI *) p;
-  memset(lct->password, 0, sizeof(lct->password));
+  _ohbciWipeMem(lct->password, sizeof(lct->password));
   GWEN_FREE_OBJECT(lct);
 }
 
+
+
+static void _ohbciWipeBuf(GWEN_BUFFER *buf)
+{
+  if (buf) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t n=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s && n)
+      _ohbciWipeMem(s, n);
+  }
+}
+
+
+
+static void _ohbciSafeFreeDb(GWEN_DB_NODE *db)
+{
+  if (db) {
+    GWEN_DB_ModifyBranchFlagsDown(db, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
+    GWEN_DB_Group_free(db);
+  }
+}
 
 
 
@@ -259,7 +291,7 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
     uint32_t flags;
 
     /* create key from password */
-    memset(lct->password, 0, sizeof(lct->password));
+    _ohbciWipeMem(lct->password, sizeof(lct->password));
 
     flags=0;
     if (trynum)
@@ -277,14 +309,14 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
                                gid);
     if (rv) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Error asking for PIN, aborting (%d)", rv);
-      memset(password, 0, sizeof(password));
+      _ohbciWipeMem(password, sizeof(password));
       return rv;
     }
 
     if (strlen(password)<GWEN_CRYPT_TOKEN_OHBCI_PINMINLENGTH) {
       DBG_ERROR(GWEN_LOGDOMAIN,
                 "Your program returned a shorter PIN than instructed!");
-      memset(password, 0, sizeof(password));
+      _ohbciWipeMem(password, sizeof(password));
       return GWEN_ERROR_GENERIC;
     }
 
@@ -298,7 +330,7 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
       if (rv) {
         DBG_ERROR(GWEN_LOGDOMAIN,
                   "Could not create key data from password (%d)", rv);
-        memset(password, 0, sizeof(password));
+        _ohbciWipeMem(password, sizeof(password));
         return GWEN_ERROR_GENERIC;
       }
     }
@@ -316,7 +348,7 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
         else {
           DBG_ERROR(GWEN_LOGDOMAIN, "Could not create key data from password (%d)", rv);
         }
-        memset(password, 0, sizeof(password));
+        _ohbciWipeMem(password, sizeof(password));
         return GWEN_ERROR_GENERIC;
       }
     }
@@ -329,7 +361,7 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
       if (rv) {
         DBG_ERROR(GWEN_LOGDOMAIN,
                   "Could not create key data from password (%d)", rv);
-        memset(password, 0, sizeof(password));
+        _ohbciWipeMem(password, sizeof(password));
         return GWEN_ERROR_GENERIC;
       }
     }
@@ -341,11 +373,11 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
     else {
       DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected crypto tag %d",
                 lct->cryptoTag);
-      memset(password, 0, sizeof(password));
+      _ohbciWipeMem(password, sizeof(password));
       return GWEN_ERROR_BAD_DATA;
     }
 
-    memset(password, 0, sizeof(password));
+    _ohbciWipeMem(password, sizeof(password));
     lct->passWordIsSet=1;
   }
 
@@ -419,7 +451,7 @@ int GWEN_Crypt_TokenOHBCI__DecryptFile(GWEN_CRYPT_TOKEN *ct,
                                     pinLength,
                                     0,
                                     gid);
-    memset(password, 0, sizeof(password));
+    _ohbciWipeMem(password, sizeof(password));
     lct->passWordIsSet=0;
     return GWEN_ERROR_BAD_PIN;
   }
@@ -445,7 +477,7 @@ int GWEN_Crypt_TokenOHBCI__DecryptFile(GWEN_CRYPT_TOKEN *ct,
                                     pinLength,
                                     0,
                                     gid);
-    memset(password, 0, sizeof(password));
+    _ohbciWipeMem(password, sizeof(password));
     return GWEN_ERROR_BAD_PIN;
   }
   GWEN_Crypt_Key_free(key);
@@ -469,7 +501,7 @@ int GWEN_Crypt_TokenOHBCI__DecryptFile(GWEN_CRYPT_TOKEN *ct,
                                     pinLength,
                                     0,
                                     gid);
-    memset(password, 0, sizeof(password));
+    _ohbciWipeMem(password, sizeof(password));
     lct->passWordIsSet=0;
     return GWEN_ERROR_BAD_PIN;
   }
@@ -484,7 +516,7 @@ int GWEN_Crypt_TokenOHBCI__DecryptFile(GWEN_CRYPT_TOKEN *ct,
                                   pinLength,
                                   1,
                                   gid);
-  memset(password, 0, sizeof(password));
+  _ohbciWipeMem(password, sizeof(password));
   return 0;
 }
 
@@ -530,7 +562,7 @@ int GWEN_Crypt_TokenOHBCI__DecryptTresor(GWEN_CRYPT_TOKEN *ct,
                                     strlen(lct->password),
                                     0,
                                     gid);
-    memset(lct->password, 0, sizeof(lct->password));
+    _ohbciWipeMem(lct->password, sizeof(lct->password));
     lct->passWordIsSet=0;
     return GWEN_ERROR_BAD_PIN;
   }
@@ -553,7 +585,7 @@ int GWEN_Crypt_TokenOHBCI__DecryptTresor(GWEN_CRYPT_TOKEN *ct,
                                     strlen(lct->password),
                                     0,
                                     gid);
-    memset(lct->password, 0, sizeof(lct->password));
+    _ohbciWipeMem(lct->password, sizeof(lct->password));
     lct->passWordIsSet=0;
     return GWEN_ERROR_BAD_PIN;
   }
@@ -753,6 +785,7 @@ void GWEN_Crypt_TokenOHBCI__DecodeKey(GWEN_UNUSED GWEN_CRYPT_TOKEN *ct,
     tlv=GWEN_Tag16_fromBuffer(dbuf, 0);
     if (!tlv) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Bad file (no TLV)");
+      _ohbciWipeBuf(dbuf);
       GWEN_Buffer_free(dbuf);
       return;
     }
@@ -760,8 +793,13 @@ void GWEN_Crypt_TokenOHBCI__DecodeKey(GWEN_UNUSED GWEN_CRYPT_TOKEN *ct,
     pp=(const char *)GWEN_Tag16_GetTagData(tlv);
     l=GWEN_Tag16_GetTagLength(tlv);
     if (pp && l) {
-      p=(char *)malloc(l+1);
-      assert(p);
+      p=(char *)malloc((size_t)l+1);
+      if (p==NULL) {
+        GWEN_Tag16_free(tlv);
+        _ohbciWipeBuf(dbuf);
+        GWEN_Buffer_free(dbuf);
+        return;
+      }
       memmove(p, pp, l);
       p[l]=0;
     }
@@ -787,6 +825,7 @@ void GWEN_Crypt_TokenOHBCI__DecodeKey(GWEN_UNUSED GWEN_CRYPT_TOKEN *ct,
       if (!p) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Empty key version tag");
         GWEN_Tag16_free(tlv);
+        _ohbciWipeBuf(dbuf);
         GWEN_Buffer_free(dbuf);
         return;
       }
@@ -800,6 +839,7 @@ void GWEN_Crypt_TokenOHBCI__DecodeKey(GWEN_UNUSED GWEN_CRYPT_TOKEN *ct,
       if (!p) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Empty key number tag");
         GWEN_Tag16_free(tlv);
+        _ohbciWipeBuf(dbuf);
         GWEN_Buffer_free(dbuf);
         return;
       }
@@ -883,8 +923,12 @@ void GWEN_Crypt_TokenOHBCI__DecodeKey(GWEN_UNUSED GWEN_CRYPT_TOKEN *ct,
     } /* switch */
 
     GWEN_Tag16_free(tlv);
-    free(p);
+    if (p) {
+      _ohbciWipeMem(p, l);
+      free(p);
+    }
   } /* while */
+  _ohbciWipeBuf(dbuf);
   GWEN_Buffer_free(dbuf);
 }
 
@@ -937,6 +981,7 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
     if (!tlv) {
       DBG_ERROR(GWEN_LOGDOMAIN,
                 "File doesn't contain a TLV: Either bad pin or bad file");
+      _ohbciSafeFreeDb(dbKeys);
       GWEN_Crypt_Token_Context_free(fct);
       return GWEN_ERROR_BAD_PIN;
     }
@@ -944,8 +989,13 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
     pp=(const char *)GWEN_Tag16_GetTagData(tlv);
     l=GWEN_Tag16_GetTagLength(tlv);
     if (pp && l) {
-      p=(char *)malloc(l+1);
-      assert(p);
+      p=(char *)malloc((size_t)l+1);
+      if (p==NULL) {
+        GWEN_Tag16_free(tlv);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
+        return GWEN_ERROR_MEMORY_FULL;
+      }
       memmove(p, pp, l);
       p[l]=0;
     }
@@ -955,6 +1005,7 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
       if (!p) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Empty major version tag");
         GWEN_Tag16_free(tlv);
+        _ohbciSafeFreeDb(dbKeys);
         GWEN_Crypt_Token_Context_free(fct);
         return GWEN_ERROR_BAD_DATA;
       }
@@ -969,6 +1020,7 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
                              "so this particular version is not supported");
         free(p);
         GWEN_Tag16_free(tlv);
+        _ohbciSafeFreeDb(dbKeys);
         GWEN_Crypt_Token_Context_free(fct);
         return -1;
       }
@@ -978,6 +1030,7 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
       if (!p) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Empty minor version tag");
         GWEN_Tag16_free(tlv);
+        _ohbciSafeFreeDb(dbKeys);
         GWEN_Crypt_Token_Context_free(fct);
         return GWEN_ERROR_BAD_DATA;
       }
@@ -992,6 +1045,7 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
                              "newer library version.\n");
         free(p);
         GWEN_Tag16_free(tlv);
+        _ohbciSafeFreeDb(dbKeys);
         GWEN_Crypt_Token_Context_free(fct);
         return GWEN_ERROR_NOT_SUPPORTED;
       }
@@ -1005,6 +1059,7 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
       if (!p) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Empty sequence tag");
         GWEN_Tag16_free(tlv);
+        _ohbciSafeFreeDb(dbKeys);
         GWEN_Crypt_Token_Context_free(fct);
         return GWEN_ERROR_BAD_DATA;
       }
@@ -1134,6 +1189,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No modulus for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetModulus(ki, kbuf, klen);
@@ -1145,6 +1202,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No exponent for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetExponent(ki, kbuf, klen);
@@ -1222,6 +1281,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No modulus for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetModulus(ki, kbuf, klen);
@@ -1233,6 +1294,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No exponent for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetExponent(ki, kbuf, klen);
@@ -1301,6 +1364,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No modulus for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetModulus(ki, kbuf, klen);
@@ -1312,6 +1377,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No exponent for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetExponent(ki, kbuf, klen);
@@ -1388,6 +1455,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No modulus for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetModulus(ki, kbuf, klen);
@@ -1399,6 +1468,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No exponent for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetExponent(ki, kbuf, klen);
@@ -1465,6 +1536,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No modulus for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetModulus(ki, kbuf, klen);
@@ -1476,6 +1549,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No exponent for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetExponent(ki, kbuf, klen);
@@ -1547,6 +1622,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No modulus for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetModulus(ki, kbuf, klen);
@@ -1558,6 +1635,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No exponent for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetExponent(ki, kbuf, klen);
@@ -1629,6 +1708,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No modulus for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetModulus(ki, kbuf, klen);
@@ -1640,6 +1721,8 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
         DBG_INFO(GWEN_LOGDOMAIN, "No exponent for key");
         GWEN_Crypt_Token_KeyInfo_free(ki);
         GWEN_Crypt_Key_free(key);
+        _ohbciSafeFreeDb(dbKeys);
+        GWEN_Crypt_Token_Context_free(fct);
         return rv;
       }
       GWEN_Crypt_Token_KeyInfo_SetExponent(ki, kbuf, klen);
@@ -1700,7 +1783,7 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
   /* clear context list, add new context */
   GWEN_Crypt_TokenFile_AddContext(ct, fct);
 
-  GWEN_DB_Group_free(dbKeys);
+  _ohbciSafeFreeDb(dbKeys);
   return rv;
 }
 
@@ -2377,7 +2460,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenOHBCI_ChangePin(GWEN_CRYPT_TOKEN *ct,
 
   /* just reset the password so it will be asked for upon write */
   lct->passWordIsSet=0;
-  memset(lct->password, 0, sizeof(lct->password));
+  _ohbciWipeMem(lct->password, sizeof(lct->password));
 
   return 0;
 }
@@ -2547,7 +2630,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenOHBCI_Close(GWEN_CRYPT_TOKEN *ct, int abandon,
     return rv;
   }
 
-  memset(lct->password, 0, sizeof(lct->password));
+  _ohbciWipeMem(lct->password, sizeof(lct->password));
   lct->passWordIsSet=0;
 
   return 0;

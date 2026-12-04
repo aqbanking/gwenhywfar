@@ -107,6 +107,7 @@ int GWEN_SocketSet_Clear(GWEN_SOCKETSET *ssp)
   assert(ssp);
   FD_ZERO(&(ssp->set));
   ssp->highest=0;
+  ssp->count=0;
   return 0;
 }
 

@@ -83,7 +83,14 @@ GWEN_SIGTAIL *GWEN_SigTail_fromBuffer(const uint8_t *p, uint32_t l)
       if (subtagLen && subtagPtr) {
         switch (GWEN_Tag16_GetTagType(subtag)) {
         case GWEN_SIGTAIL_TLV_SIGNATURE:
+          free(st->pSignature);
           st->pSignature=(uint8_t *)malloc(subtagLen);
+          if (st->pSignature==NULL) {
+            st->lSignature=0;
+            GWEN_Tag16_free(subtag);
+            GWEN_SigTail_free(st);
+            return NULL;
+          }
           memmove(st->pSignature, subtagPtr, subtagLen);
           st->lSignature=subtagLen;
           break;
@@ -138,6 +145,8 @@ int GWEN_SigTail_toBuffer(const GWEN_SIGTAIL *st, GWEN_BUFFER *buf, uint8_t tagT
 
   /* write size */
   l=GWEN_Buffer_GetPos(buf)-pos-2;
+  if (l>0xffffU)
+    return GWEN_ERROR_BUFFER_OVERFLOW;
   p=(uint8_t *)GWEN_Buffer_GetStart(buf)+pos;
   *(p++)=l & 0xff;
   *p=(l>>8) & 0xff;
@@ -166,16 +175,17 @@ uint32_t GWEN_SigTail_GetSignatureLen(const GWEN_SIGTAIL *st)
 void GWEN_SigTail_SetSignature(GWEN_SIGTAIL *st, const uint8_t *p, uint32_t l)
 {
   assert(st);
-  if (st->pSignature && st->lSignature)
+  if (st->pSignature) {
     free(st->pSignature);
-  if (p && l) {
-    st->pSignature=(uint8_t *)malloc(l);
-    memmove(st->pSignature, p, l);
-    st->lSignature=l;
-  }
-  else {
     st->pSignature=NULL;
     st->lSignature=0;
+  }
+  if (p && l) {
+    st->pSignature=(uint8_t *)malloc(l);
+    if (st->pSignature) {
+      memmove(st->pSignature, p, l);
+      st->lSignature=l;
+    }
   }
 }
 

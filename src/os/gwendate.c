@@ -46,6 +46,9 @@ static const uint8_t daysInMonth[12]= {
 };
 
 
+#define GWEN_DATE_MIN_JULIAN 1721426
+#define GWEN_DATE_MAX_JULIAN 5373484
+
 static void _writeAsString(GWEN_DATE *gd);
 static GWEN_DATE *_createFromGregorianAndUseGivenString(int y, int m, int d, const char *s);
 static int _daysInMonth(int month, int year);
@@ -66,7 +69,7 @@ GWEN_DATE *_createFromGregorianAndUseGivenString(int y, int m, int d, const char
 {
   GWEN_DATE *gd;
 
-  if (m<1 || m>12 || d<1 || d>31 || y<0) {
+  if (m<1 || m>12 || d<1 || d>31 || y<1 || y>9999) {
     DBG_INFO(GWEN_LOGDOMAIN, "Bad date values (erroneous year=%d, month=%d, day=%d)", y, m, d);
     return NULL;
   }
@@ -101,6 +104,11 @@ GWEN_DATE *_createFromGregorianAndUseGivenString(int y, int m, int d, const char
 void GWEN_Date_setJulian(GWEN_DATE *gd, int julian)
 {
   int l, n, i, j /*, len */;
+
+  if (gd==NULL || julian<GWEN_DATE_MIN_JULIAN || julian>GWEN_DATE_MAX_JULIAN) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Julian date out of valid range (%d)", julian);
+    return;
+  }
 
   l=julian+68569;
   n=(4*l)/146097;

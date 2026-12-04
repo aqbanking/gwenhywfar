@@ -469,27 +469,31 @@ int GWEN_TLV_ReadHeader(GWEN_TLV *tlv, const uint8_t *p, uint32_t size, int isBe
   }
   else {
     if (j==255) {
-      if (pos+2>=size) {
+      if (size-pos<=2) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
         return GWEN_ERROR_BAD_DATA;
       }
       pos++;
-      j=((unsigned char)(p[pos]))<<8;
+      j=((uint64_t)((unsigned char)(p[pos])))<<8;
       pos++;
-      j+=(unsigned char)(p[pos]);
+      j+=(uint64_t)((unsigned char)(p[pos]));
     }
   }
   pos++;
+  if (j>(uint64_t)((unsigned int)-1)-(uint64_t)pos) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "TLV tag length overflow");
+    return GWEN_ERROR_BAD_DATA;
+  }
   tagLength=j;
 
-  DBG_DEBUG(GWEN_LOGDOMAIN, "Tag: %02x (%d bytes)", tagType, tagLength);
+  DBG_DEBUG(GWEN_LOGDOMAIN, "Tag: %02x (%u bytes)", tagType, (unsigned int)tagLength);
 
   tlv->isBerTlv=isBerTlv;
   tlv->tagMode=tagMode;
   tlv->tagType=tagType;
-  tlv->tagLength=tagLength;
+  tlv->tagLength=(unsigned int)tagLength;
 
-  tlv->tagSize=pos+tagLength;
+  tlv->tagSize=pos+(unsigned int)tagLength;
   return (int) pos;
 }
 

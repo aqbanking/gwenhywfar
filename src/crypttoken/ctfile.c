@@ -901,7 +901,10 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__SetKeyInfo(GWEN_CRYPT_TOKEN *ct,
     DBG_INFO(GWEN_LOGDOMAIN, "No key by id [%x] known (key id out of range)", id);
     return GWEN_ERROR_NOT_FOUND;
   }
-  assert(ki);
+  if (ki==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "No key info for id [%x]", id);
+    return GWEN_ERROR_NOT_FOUND;
+  }
 
   nflags=GWEN_Crypt_Token_KeyInfo_GetFlags(ki);
 
@@ -948,6 +951,16 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__SetKeyInfo(GWEN_CRYPT_TOKEN *ct,
       id!=7) {
     GWEN_CRYPT_KEY *nkey;
 
+    nkey=GWEN_Crypt_KeyRsa_fromModExp(GWEN_Crypt_Token_KeyInfo_GetKeySize(ski),
+                                      GWEN_Crypt_Token_KeyInfo_GetModulusData(ski),
+                                      GWEN_Crypt_Token_KeyInfo_GetModulusLen(ski),
+                                      GWEN_Crypt_Token_KeyInfo_GetExponentData(ski),
+                                      GWEN_Crypt_Token_KeyInfo_GetExponentLen(ski));
+    if (nkey==NULL) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid RSA modulus/exponent in key info");
+      return GWEN_ERROR_BAD_DATA;
+    }
+
     GWEN_Crypt_Token_KeyInfo_SetKeySize(ki, GWEN_Crypt_Token_KeyInfo_GetKeySize(ski));
     GWEN_Crypt_Token_KeyInfo_SetModulus(ki,
                                         GWEN_Crypt_Token_KeyInfo_GetModulusData(ski),
@@ -957,12 +970,6 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__SetKeyInfo(GWEN_CRYPT_TOKEN *ct,
                                          GWEN_Crypt_Token_KeyInfo_GetExponentData(ski),
                                          GWEN_Crypt_Token_KeyInfo_GetExponentLen(ski));
     nflags|=GWEN_CRYPT_TOKEN_KEYFLAGS_HASEXPONENT;
-    nkey=GWEN_Crypt_KeyRsa_fromModExp(GWEN_Crypt_Token_KeyInfo_GetKeySize(ski),
-                                      GWEN_Crypt_Token_KeyInfo_GetModulusData(ski),
-                                      GWEN_Crypt_Token_KeyInfo_GetModulusLen(ski),
-                                      GWEN_Crypt_Token_KeyInfo_GetExponentData(ski),
-                                      GWEN_Crypt_Token_KeyInfo_GetExponentLen(ski));
-    assert(nkey);
 
     if (nflags & GWEN_CRYPT_TOKEN_KEYFLAGS_HASKEYNUMBER)
       GWEN_Crypt_Key_SetKeyNumber(nkey, GWEN_Crypt_Token_KeyInfo_GetKeyNumber(ki));

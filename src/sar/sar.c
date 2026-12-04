@@ -410,6 +410,9 @@ uint64_t GWEN_Sar_ReadUint64(const uint8_t *p, uint32_t bs)
 
 
 
+#define GWEN_SAR_MAX_HEADER_SIZE  (64U * 1024U * 1024U)
+#define GWEN_SAR_MAX_SYMLINK_SIZE (64U * 1024U)
+
 static int _isSafeArchivePath(const char *path)
 {
   const char *p;
@@ -1227,17 +1230,26 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
       return (int) pos;
     }
 
-    mbuf=GWEN_Buffer_new(0, hsize, 0, 1);
+    if (hsize>GWEN_SAR_MAX_HEADER_SIZE) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "SAR header size exceeds maximum");
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    mbuf=GWEN_Buffer_new(0, (uint32_t)hsize, 0, 1);
+    if (mbuf==NULL) {
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
     rv=GWEN_SyncIo_ReadForced(sr->archiveSio,
                               (uint8_t *) GWEN_Buffer_GetStart(mbuf),
-                              hsize);
+                              (uint32_t)hsize);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(mbuf);
       GWEN_MDigest_free(md);
       return rv;
     }
-    GWEN_Buffer_IncrementPos(mbuf, hsize);
+    GWEN_Buffer_IncrementPos(mbuf, (uint32_t)hsize);
     GWEN_Buffer_AdjustUsedBytes(mbuf);
 
     /* digest TLV */
@@ -1486,17 +1498,26 @@ int GWEN_Sar_ExtractAndDigestFileLink(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *f
       return (int) pos;
     }
 
-    mbuf=GWEN_Buffer_new(0, hsize, 0, 1);
+    if (hsize>GWEN_SAR_MAX_HEADER_SIZE) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "SAR header size exceeds maximum");
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    mbuf=GWEN_Buffer_new(0, (uint32_t)hsize, 0, 1);
+    if (mbuf==NULL) {
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
     rv=GWEN_SyncIo_ReadForced(sr->archiveSio,
                               (uint8_t *) GWEN_Buffer_GetStart(mbuf),
-                              hsize);
+                              (uint32_t)hsize);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(mbuf);
       GWEN_MDigest_free(md);
       return rv;
     }
-    GWEN_Buffer_IncrementPos(mbuf, hsize);
+    GWEN_Buffer_IncrementPos(mbuf, (uint32_t)hsize);
     GWEN_Buffer_AdjustUsedBytes(mbuf);
 
     /* digest header TLV */
@@ -1522,17 +1543,26 @@ int GWEN_Sar_ExtractAndDigestFileLink(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *f
   if (fsize>0) { /* fsize is the size of the file tag data */
     GWEN_BUFFER *mbuf;
 
-    mbuf=GWEN_Buffer_new(0, fsize, 0, 1);
+    if (fsize>GWEN_SAR_MAX_SYMLINK_SIZE) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "SAR symlink target exceeds maximum size");
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    mbuf=GWEN_Buffer_new(0, (uint32_t)fsize, 0, 1);
+    if (mbuf==NULL) {
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
     rv=GWEN_SyncIo_ReadForced(sr->archiveSio,
                               (uint8_t *) GWEN_Buffer_GetStart(mbuf),
-                              fsize);
+                              (uint32_t)fsize);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(mbuf);
       GWEN_MDigest_free(md);
       return rv;
     }
-    GWEN_Buffer_IncrementPos(mbuf, fsize);
+    GWEN_Buffer_IncrementPos(mbuf, (uint32_t)fsize);
     GWEN_Buffer_AdjustUsedBytes(mbuf);
 
     /* digest TLV */
@@ -1705,7 +1735,11 @@ int GWEN_Sar_ExtractAndDigestFileDir(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
 
   hpos=GWEN_SarFileHeader_GetHeaderStartPos(fh);
   hsize=GWEN_SarFileHeader_GetHeaderSize(fh);
-  assert(hsize);
+  if (hsize==0 || hsize>GWEN_SAR_MAX_HEADER_SIZE) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid SAR directory header size");
+    GWEN_MDigest_free(md);
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   /* seek to end of file */
   pos=GWEN_SyncIo_File_Seek(sr->archiveSio, hpos, GWEN_SyncIo_File_Whence_Set);
@@ -1715,17 +1749,21 @@ int GWEN_Sar_ExtractAndDigestFileDir(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
     return (int) pos;
   }
 
-  mbuf=GWEN_Buffer_new(0, hsize, 0, 1);
+  mbuf=GWEN_Buffer_new(0, (uint32_t)hsize, 0, 1);
+  if (mbuf==NULL) {
+    GWEN_MDigest_free(md);
+    return GWEN_ERROR_MEMORY_FULL;
+  }
   rv=GWEN_SyncIo_ReadForced(sr->archiveSio,
                             (uint8_t *) GWEN_Buffer_GetStart(mbuf),
-                            hsize);
+                            (uint32_t)hsize);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     GWEN_Buffer_free(mbuf);
     GWEN_MDigest_free(md);
     return rv;
   }
-  GWEN_Buffer_IncrementPos(mbuf, hsize);
+  GWEN_Buffer_IncrementPos(mbuf, (uint32_t)hsize);
   GWEN_Buffer_AdjustUsedBytes(mbuf);
 
   /* digest TLV */

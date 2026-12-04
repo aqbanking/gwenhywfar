@@ -64,6 +64,29 @@ static int _encodeData(const uint8_t *ptr,
 
 
 
+static void _smallTresorWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
+
+
+
+static void _smallTresorWipeBuf(GWEN_BUFFER *buf)
+{
+  if (buf) {
+    char *s=GWEN_Buffer_GetStart(buf);
+    uint32_t n=GWEN_Buffer_GetUsedBytes(buf);
+
+    if (s && n)
+      _smallTresorWipeMem(s, n);
+  }
+}
+
+
+
 static int _encode(const uint8_t *p, uint32_t len, GWEN_BUFFER *buf, int iterations)
 {
   GWEN_BUFFER *tbuf1;
@@ -85,19 +108,31 @@ static int _encode(const uint8_t *p, uint32_t len, GWEN_BUFFER *buf, int iterati
                                        3);
     if (ck==NULL) {
       DBG_ERROR(GWEN_LOGDOMAIN, "here");
+      _smallTresorWipeBuf(tbuf2);
+      _smallTresorWipeBuf(tbuf1);
       GWEN_Buffer_free(tbuf2);
       GWEN_Buffer_free(tbuf1);
       return GWEN_ERROR_INTERNAL;
     }
 
     lDest=len;
-    GWEN_Buffer_AllocRoom(tbuf1, lDest);
+    rv=GWEN_Buffer_AllocRoom(tbuf1, lDest);
+    if (rv<0) {
+      GWEN_Crypt_Key_free(ck);
+      _smallTresorWipeBuf(tbuf2);
+      _smallTresorWipeBuf(tbuf1);
+      GWEN_Buffer_free(tbuf2);
+      GWEN_Buffer_free(tbuf1);
+      return rv;
+    }
     pDest=(uint8_t *)GWEN_Buffer_GetPosPointer(tbuf1);
 
     rv=GWEN_Crypt_Key_Encipher(ck, p, len, pDest, &lDest);
     if (rv<0) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Error on GWEN_Crypt_Key_Encipher(len=%d): %d", len, rv);
       GWEN_Crypt_Key_free(ck);
+      _smallTresorWipeBuf(tbuf2);
+      _smallTresorWipeBuf(tbuf1);
       GWEN_Buffer_free(tbuf2);
       GWEN_Buffer_free(tbuf1);
       return rv;
@@ -107,26 +142,38 @@ static int _encode(const uint8_t *p, uint32_t len, GWEN_BUFFER *buf, int iterati
     GWEN_Buffer_AdjustUsedBytes(tbuf1);
 
     /* append key */
-    GWEN_Buffer_AppendBytes(tbuf1,
-                            (const char *) GWEN_Crypt_KeyBlowFish_GetKeyDataPtr(ck),
-                            BLOWFISH_KEYSIZE);
+    rv=GWEN_Buffer_AppendBytes(tbuf1,
+                               (const char *) GWEN_Crypt_KeyBlowFish_GetKeyDataPtr(ck),
+                               BLOWFISH_KEYSIZE);
     GWEN_Crypt_Key_free(ck);
+    if (rv<0) {
+      _smallTresorWipeBuf(tbuf2);
+      _smallTresorWipeBuf(tbuf1);
+      GWEN_Buffer_free(tbuf2);
+      GWEN_Buffer_free(tbuf1);
+      return rv;
+    }
 
     /* swap buffers */
     tmpbufptr=tbuf2;
     tbuf2=tbuf1;
     tbuf1=tmpbufptr;
     /* reset buffer 1, point to buffer 2 for next iteration */
+    _smallTresorWipeBuf(tbuf1);
     GWEN_Buffer_Reset(tbuf1);
-    p=(uint8_t *)GWEN_Buffer_GetStart(tbuf2);
+    p=(const uint8_t *)GWEN_Buffer_GetStart(tbuf2);
     len=GWEN_Buffer_GetUsedBytes(tbuf2);
   }
 
   /* add data from last round to buffer */
-  GWEN_Buffer_AppendBytes(buf, (const char *) p, len);
+  rv=GWEN_Buffer_AppendBytes(buf, (const char *) p, len);
 
+  _smallTresorWipeBuf(tbuf2);
+  _smallTresorWipeBuf(tbuf1);
   GWEN_Buffer_free(tbuf2);
   GWEN_Buffer_free(tbuf1);
+  if (rv<0)
+    return rv;
 
   return 0;
 }
@@ -196,15 +243,35 @@ static int _decode(const uint8_t *p, uint32_t len, GWEN_BUFFER *dst, int iterati
   for (i=0; i<iterations; i++) {
     GWEN_BUFFER *tmpbufptr;
 
+    if (len<sizeof(key)) {
+      _smallTresorWipeMem(key, sizeof(key));
+      _smallTresorWipeBuf(tbuf2);
+      _smallTresorWipeBuf(tbuf1);
+      GWEN_Buffer_free(tbuf2);
+      GWEN_Buffer_free(tbuf1);
+      return GWEN_ERROR_BAD_DATA;
+    }
+
     /* last 16 bytes are the key for the next data */
     memmove(key, p+(len-sizeof(key)), sizeof(key));
     len-=sizeof(key);
     lDest=len;
-    GWEN_Buffer_AllocRoom(tbuf1, lDest);
+    rv=GWEN_Buffer_AllocRoom(tbuf1, lDest);
+    if (rv<0) {
+      _smallTresorWipeMem(key, sizeof(key));
+      _smallTresorWipeBuf(tbuf2);
+      _smallTresorWipeBuf(tbuf1);
+      GWEN_Buffer_free(tbuf2);
+      GWEN_Buffer_free(tbuf1);
+      return rv;
+    }
     pDest=(uint8_t *)GWEN_Buffer_GetPosPointer(tbuf1);
     /* only unpadd for last loop */
     rv=_decodeData(p, len, pDest, &lDest, key);
+    _smallTresorWipeMem(key, sizeof(key));
     if (rv) {
+      _smallTresorWipeBuf(tbuf2);
+      _smallTresorWipeBuf(tbuf1);
       GWEN_Buffer_free(tbuf2);
       GWEN_Buffer_free(tbuf1);
       return rv;
@@ -216,17 +283,21 @@ static int _decode(const uint8_t *p, uint32_t len, GWEN_BUFFER *dst, int iterati
     tbuf2=tbuf1;
     tbuf1=tmpbufptr;
     /* reset buffer 1, point to buffer 2 for next iteration */
+    _smallTresorWipeBuf(tbuf1);
     GWEN_Buffer_Reset(tbuf1);
     p=(const uint8_t *)GWEN_Buffer_GetStart(tbuf2);
     len=GWEN_Buffer_GetUsedBytes(tbuf2);
   }
 
   /* return buffer */
-  GWEN_Buffer_AppendBytes(dst,
-                          GWEN_Buffer_GetStart(tbuf2),
-                          GWEN_Buffer_GetUsedBytes(tbuf2));
+  rv=GWEN_Buffer_AppendBytes(dst, (const char *)p, len);
+  _smallTresorWipeMem(key, sizeof(key));
+  _smallTresorWipeBuf(tbuf2);
+  _smallTresorWipeBuf(tbuf1);
   GWEN_Buffer_free(tbuf2);
   GWEN_Buffer_free(tbuf1);
+  if (rv<0)
+    return rv;
 
   return 0;
 }
@@ -255,23 +326,33 @@ int GWEN_SmallTresor_Encrypt(const uint8_t *src,
   uint8_t salt[128];
   uint8_t key[BLOWFISH_KEYSIZE];
 
+  if ((slen>0 && src==NULL) || password==NULL || dst==NULL ||
+      slen>0xffffU || passwordIterations<=0 || cryptIterations<0 ||
+      (uint32_t)cryptIterations>((uint32_t)-1-65536U)/BLOWFISH_KEYSIZE) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid SmallTresor encrypt parameters");
+    return GWEN_ERROR_INVALID;
+  }
+
   /* first derive the key from the given password */
   GWEN_Crypt_Random(3, salt, sizeof(salt));
   md=GWEN_MDigest_Sha256_new();
   rv=GWEN_MDigest_PBKDF2(md, password, salt, sizeof(salt), key, BLOWFISH_KEYSIZE, passwordIterations);
   if (rv<0) {
     DBG_ERROR(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _smallTresorWipeMem(key, sizeof(key));
     GWEN_MDigest_free(md);
     return rv;
   }
   GWEN_MDigest_free(md);
 
-  tbuf=GWEN_Buffer_new(0, slen+(cryptIterations*BLOWFISH_KEYSIZE), 0, 1);
+  tbuf=GWEN_Buffer_new(0, slen+((uint32_t)cryptIterations*BLOWFISH_KEYSIZE)+64U, 0, 1);
 
   /* add random bytes at the beginning */
   rv=_addRandomBytes(tbuf, 1);
   if (rv<0) {
     DBG_ERROR(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _smallTresorWipeMem(key, sizeof(key));
+    _smallTresorWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
@@ -281,39 +362,46 @@ int GWEN_SmallTresor_Encrypt(const uint8_t *src,
   GWEN_Buffer_AppendByte(tbuf, slen & 0xff);
 
   /* add data itself */
-  GWEN_Buffer_AppendBytes(tbuf, (const char *) src, slen);
+  if (slen>0)
+    GWEN_Buffer_AppendBytes(tbuf, (const char *) src, slen);
 
   /* add random bytes at the end (without length marker) */
   rv=_addRandomBytes(tbuf, 0);
   if (rv<0) {
     DBG_ERROR(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _smallTresorWipeMem(key, sizeof(key));
+    _smallTresorWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
 
   /* padd using iso 9796_2 */
   len=GWEN_Buffer_GetUsedBytes(tbuf);
-  x=(len+7+12) & ~0x7;
-  rv=GWEN_Padd_PaddWithIso9796_2(tbuf, x);
+  x=(len+7U+12U) & ~0x7U;
+  rv=GWEN_Padd_PaddWithIso9796_2(tbuf, (int)x);
   if (rv<0) {
     DBG_ERROR(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _smallTresorWipeMem(key, sizeof(key));
+    _smallTresorWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
 
   /* actually encode the data into xbuf */
-  xbuf=GWEN_Buffer_new(0, GWEN_Buffer_GetUsedBytes(tbuf)+(cryptIterations*BLOWFISH_KEYSIZE), 0, 1);
+  xbuf=GWEN_Buffer_new(0, GWEN_Buffer_GetUsedBytes(tbuf)+((uint32_t)cryptIterations*BLOWFISH_KEYSIZE), 0, 1);
   rv=_encode((const uint8_t *) GWEN_Buffer_GetStart(tbuf),
              GWEN_Buffer_GetUsedBytes(tbuf),
              xbuf,
              cryptIterations);
+  _smallTresorWipeBuf(tbuf);
+  GWEN_Buffer_free(tbuf);
   if (rv<0) {
     DBG_ERROR(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _smallTresorWipeMem(key, sizeof(key));
+    _smallTresorWipeBuf(xbuf);
     GWEN_Buffer_free(xbuf);
-    GWEN_Buffer_free(tbuf);
     return rv;
   }
-  GWEN_Buffer_free(tbuf);
 
   /* append salt (including length) to dst buffer */
   len=sizeof(salt);
@@ -325,18 +413,24 @@ int GWEN_SmallTresor_Encrypt(const uint8_t *src,
   p=(const uint8_t *) GWEN_Buffer_GetStart(xbuf);
   len=GWEN_Buffer_GetUsedBytes(xbuf);
 
-  GWEN_Buffer_AllocRoom(dst, len);
+  rv=GWEN_Buffer_AllocRoom(dst, len);
+  if (rv<0) {
+    _smallTresorWipeMem(key, sizeof(key));
+    _smallTresorWipeBuf(xbuf);
+    GWEN_Buffer_free(xbuf);
+    return rv;
+  }
   pDest=(uint8_t *)GWEN_Buffer_GetPosPointer(dst);
   lDest=len;
   rv=_encodeData(p, len, pDest, &lDest, key);
+  _smallTresorWipeMem(key, sizeof(key));
+  _smallTresorWipeBuf(xbuf);
+  GWEN_Buffer_free(xbuf);
   if (rv<0) {
-    GWEN_Buffer_free(xbuf);
     return rv;
   }
   GWEN_Buffer_IncrementPos(dst, lDest);
   GWEN_Buffer_AdjustUsedBytes(dst);
-
-  GWEN_Buffer_free(xbuf);
 
   return 0;
 }
@@ -389,7 +483,7 @@ int GWEN_SmallTresor_Decrypt(const uint8_t *p,
       len<(uint32_t)(BLOWFISH_KEYSIZE*cryptIterations) ||
       (len % 8)!=0) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Data too small or unaligned");
-    memset(key, 0, sizeof(key));
+    _smallTresorWipeMem(key, sizeof(key));
     return GWEN_ERROR_INVALID;
   }
 
@@ -400,8 +494,9 @@ int GWEN_SmallTresor_Decrypt(const uint8_t *p,
   pDest=(uint8_t *)GWEN_Buffer_GetPosPointer(tbuf1);
   lDest=len;
   rv=_decodeData(p, len, pDest, &lDest, key);
-  memset(key, 0, sizeof(key));
+  _smallTresorWipeMem(key, sizeof(key));
   if (rv<0) {
+    _smallTresorWipeBuf(tbuf1);
     GWEN_Buffer_free(tbuf1);
     return rv;
   }
@@ -413,16 +508,18 @@ int GWEN_SmallTresor_Decrypt(const uint8_t *p,
   len=GWEN_Buffer_GetUsedBytes(tbuf1);
   tbuf2=GWEN_Buffer_new(0, len, 0, 1);
   rv=_decode(p, len, tbuf2, cryptIterations);
+  _smallTresorWipeBuf(tbuf1);
+  GWEN_Buffer_free(tbuf1);
   if (rv<0) {
+    _smallTresorWipeBuf(tbuf2);
     GWEN_Buffer_free(tbuf2);
-    GWEN_Buffer_free(tbuf1);
     return rv;
   }
-  GWEN_Buffer_free(tbuf1);
 
   /* unpadd */
   rv=GWEN_Padd_UnpaddWithIso9796_2(tbuf2);
   if (rv<0) {
+    _smallTresorWipeBuf(tbuf2);
     GWEN_Buffer_free(tbuf2);
     return rv;
   }
@@ -434,12 +531,14 @@ int GWEN_SmallTresor_Decrypt(const uint8_t *p,
   /* skip random bytes at the beginning */
   if (len<2) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Truncated random area header");
+    _smallTresorWipeBuf(tbuf2);
     GWEN_Buffer_free(tbuf2);
     return GWEN_ERROR_BAD_DATA;
   }
   lDest=((uint32_t)p[0]<<8)+(uint32_t)p[1];
   if (lDest>len-2U) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Invalid random area length");
+    _smallTresorWipeBuf(tbuf2);
     GWEN_Buffer_free(tbuf2);
     return GWEN_ERROR_BAD_DATA;
   }
@@ -449,18 +548,21 @@ int GWEN_SmallTresor_Decrypt(const uint8_t *p,
   /* get size of data */
   if (len<2) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Truncated data length header");
+    _smallTresorWipeBuf(tbuf2);
     GWEN_Buffer_free(tbuf2);
     return GWEN_ERROR_BAD_DATA;
   }
   lDest=((uint32_t)p[0]<<8)+(uint32_t)p[1];
   if (lDest>len-2U) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Invalid data length");
+    _smallTresorWipeBuf(tbuf2);
     GWEN_Buffer_free(tbuf2);
     return GWEN_ERROR_BAD_DATA;
   }
   p+=2U;
   len-=2U;
   rv=GWEN_Buffer_AppendBytes(dst, (const char *) p, lDest);
+  _smallTresorWipeBuf(tbuf2);
   GWEN_Buffer_free(tbuf2);
   if (rv<0)
     return rv;

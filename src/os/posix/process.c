@@ -49,6 +49,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <poll.h>
 
 
 
@@ -693,8 +694,11 @@ int _createPipes(GWEN_PROCESS *pr)
   assert(pr);
 
   pr->filesStdin[0]=-1;
+  pr->filesStdin[1]=-1;
   pr->filesStdout[0]=-1;
+  pr->filesStdout[1]=-1;
   pr->filesStderr[0]=-1;
+  pr->filesStderr[1]=-1;
 
   if (pr->pflags & GWEN_PROCESS_FLAGS_REDIR_STDIN) {
     int filedes[2];
@@ -702,6 +706,7 @@ int _createPipes(GWEN_PROCESS *pr)
     DBG_DEBUG(GWEN_LOGDOMAIN, "Redirecting stdin");
     if (pipe(filedes)) {
       DBG_ERROR(GWEN_LOGDOMAIN, "pipe(): %s", strerror(errno));
+      _closePipesOnError(pr);
       return -1;
     }
     pr->filesStdin[0]=filedes[1];
@@ -714,6 +719,7 @@ int _createPipes(GWEN_PROCESS *pr)
     DBG_DEBUG(GWEN_LOGDOMAIN, "Redirecting stdout");
     if (pipe(filedes)) {
       DBG_ERROR(GWEN_LOGDOMAIN, "pipe(): %s", strerror(errno));
+      _closePipesOnError(pr);
       return -1;
     }
     pr->filesStdout[0]=filedes[0];
@@ -726,6 +732,7 @@ int _createPipes(GWEN_PROCESS *pr)
     DBG_DEBUG(GWEN_LOGDOMAIN, "Redirecting stderr");
     if (pipe(filedes)) {
       DBG_ERROR(GWEN_LOGDOMAIN, "pipe(): %s", strerror(errno));
+      _closePipesOnError(pr);
       return -1;
     }
     pr->filesStderr[0]=filedes[0];
@@ -824,24 +831,25 @@ int _readAndAddToBuffer(int fd, GWEN_BUFFER *buf)
 {
   for (;;) {
     uint8_t localBuffer[1024];
-    size_t rv;
+    ssize_t rv;
 
     rv=read(fd, localBuffer, sizeof(localBuffer));
-    if (rv==-1) {
+    if (rv<0) {
       if (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)
         return 0;
 
-      if (errno!=EINTR) {
-        DBG_ERROR(GWEN_LOGDOMAIN, "Error on read(): %s", strerror(errno));
-        return GWEN_ERROR_GENERIC;
-      }
-      /* otherwise just try again */
+      DBG_ERROR(GWEN_LOGDOMAIN, "Error on read(): %s", strerror(errno));
+      return GWEN_ERROR_GENERIC;
     }
     else if (rv==0) {
       return GWEN_ERROR_EOF;
     }
-    else {
-      GWEN_Buffer_AppendBytes(buf, (const char*) localBuffer, rv);
+    else if (buf!=NULL) {
+      int arv;
+
+      arv=GWEN_Buffer_AppendBytes(buf, (const char *)localBuffer, (uint32_t)rv);
+      if (arv<0)
+        return arv;
     }
   }
   return 0;
@@ -851,33 +859,33 @@ int _readAndAddToBuffer(int fd, GWEN_BUFFER *buf)
 
 int _waitForActivity(int fdStdOut, int fdStdErr)
 {
-  fd_set rfds;
-  struct timeval tv;
+  struct pollfd pfds[2];
+  nfds_t nfds=0;
   int retval;
 
-  //do {
-    FD_ZERO(&rfds);
+  if (fdStdOut>=0) {
+    pfds[nfds].fd=fdStdOut;
+    pfds[nfds].events=POLLIN;
+    pfds[nfds].revents=0;
+    nfds++;
+  }
+  if (fdStdErr>=0) {
+    pfds[nfds].fd=fdStdErr;
+    pfds[nfds].events=POLLIN;
+    pfds[nfds].revents=0;
+    nfds++;
+  }
+  if (nfds==0)
+    return 0;
 
-    if (fdStdOut!=-1)
-      FD_SET(fdStdOut, &rfds);
-    if (fdStdErr!=-1)
-      FD_SET(fdStdErr, &rfds);
-
-    tv.tv_sec=5;
-    tv.tv_usec=0;
-
-    retval=select(((fdStdOut>fdStdErr)?fdStdOut:fdStdErr)+1,
-                  &rfds, NULL, NULL, &tv);
-  //} while(retval==-1 && errno==EINTR);
-
-  if (retval==-1) {
-    if (retval!=EINTR) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Error on select(): %s", strerror(errno));
+  retval=poll(pfds, nfds, 5000);
+  if (retval<0) {
+    if (errno!=EINTR) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Error on poll(): %s", strerror(errno));
       return GWEN_ERROR_GENERIC;
     }
-
   }
-  else if (retval)
+  else if (retval>0)
     return 1;
   return 0;
 }

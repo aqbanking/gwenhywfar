@@ -156,15 +156,16 @@ int GWEN_Padd_PaddWithIso9796_2(GWEN_BUFFER *buf, int dstSize)
 {
   unsigned int diff;
   char *p;
-  int i;
+  unsigned int i;
 
-  if ((unsigned int)dstSize<GWEN_Buffer_GetUsedBytes(buf)+12) {
+  if (buf==NULL || dstSize<12 || GWEN_Buffer_GetUsedBytes(buf)>(uint32_t)dstSize-12U) {
     /*DBG_ERROR(GWEN_LOGDOMAIN, "Buffer contains too much data");*/
     return GWEN_ERROR_INVALID;
   }
 
   /* add trailer */
-  GWEN_Buffer_AppendByte(buf, 0xbc);
+  if (GWEN_Buffer_AppendByte(buf, 0xbc)<0)
+    return GWEN_ERROR_GENERIC;
 
   /* reset position to 0 */
   GWEN_Buffer_Rewind(buf);
@@ -257,9 +258,15 @@ int GWEN_Padd_PaddWithAnsiX9_23ToMultipleOf(GWEN_BUFFER *src, int y)
   unsigned char paddLength;
   unsigned int i;
 
-  paddLength=y-(GWEN_Buffer_GetUsedBytes(src) % y);
-  for (i=0; i<paddLength; i++)
-    GWEN_Buffer_AppendByte(src, paddLength);
+  if (src==NULL || y<=0 || y>255) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid ANSI X9.23 padding block size (%d)", y);
+    return GWEN_ERROR_INVALID;
+  }
+  paddLength=(unsigned char)((unsigned int)y-(GWEN_Buffer_GetUsedBytes(src) % (unsigned int)y));
+  for (i=0; i<paddLength; i++) {
+    if (GWEN_Buffer_AppendByte(src, paddLength)<0)
+      return GWEN_ERROR_GENERIC;
+  }
   return 0;
 }
 
@@ -319,11 +326,11 @@ int GWEN_Padd_PaddWithPkcs1Bt1(GWEN_BUFFER *buf, int dstSize)
   unsigned int diff;
   char *p;
 
-  if ((unsigned int)dstSize<GWEN_Buffer_GetUsedBytes(buf)) {
+  if (buf==NULL || dstSize<11 || GWEN_Buffer_GetUsedBytes(buf)>(uint32_t)dstSize-11U) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Buffer contains too much data");
     return GWEN_ERROR_INVALID;
   }
-  diff=dstSize-GWEN_Buffer_GetUsedBytes(buf);
+  diff=(unsigned int)dstSize-GWEN_Buffer_GetUsedBytes(buf);
   if (diff<11) {
     /* honour minimum padding length for BT 1 of 8 bytes, plus the
      * leading and the trailing zero and the block type identifier */
@@ -359,11 +366,11 @@ int GWEN_Padd_PaddWithPkcs1Bt2(GWEN_BUFFER *buf, int dstSize)
   char *p;
   int i;
 
-  if ((unsigned int)dstSize<GWEN_Buffer_GetUsedBytes(buf)) {
+  if (buf==NULL || dstSize<11 || GWEN_Buffer_GetUsedBytes(buf)>(uint32_t)dstSize-11U) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Buffer contains too much data");
     return GWEN_ERROR_INVALID;
   }
-  diff=dstSize-GWEN_Buffer_GetUsedBytes(buf);
+  diff=(unsigned int)dstSize-GWEN_Buffer_GetUsedBytes(buf);
   if (diff<11) {
     /* honour minimum padding length for BT 1 of 8 bytes, plus the
      * leading and the trailing zero and the block type identifier */
@@ -1051,11 +1058,18 @@ int GWEN_Padd_PaddWithZkaToMultipleOf(GWEN_BUFFER *src, int y)
   unsigned char paddLength;
   unsigned int i;
 
-  paddLength=y-(GWEN_Buffer_GetUsedBytes(src) % y);
+  if (src==NULL || y<=0 || y>255) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid ZKA padding block size (%d)", y);
+    return GWEN_ERROR_INVALID;
+  }
+  paddLength=(unsigned char)((unsigned int)y-(GWEN_Buffer_GetUsedBytes(src) % (unsigned int)y));
   if (paddLength>0) {
-    GWEN_Buffer_AppendByte(src, 0x80);
-    for (i=1; i<paddLength; i++)
-      GWEN_Buffer_AppendByte(src, 0x0);
+    if (GWEN_Buffer_AppendByte(src, 0x80)<0)
+      return GWEN_ERROR_GENERIC;
+    for (i=1; i<paddLength; i++) {
+      if (GWEN_Buffer_AppendByte(src, 0x0)<0)
+        return GWEN_ERROR_GENERIC;
+    }
   }
   return 0;
 }

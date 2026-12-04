@@ -293,6 +293,10 @@ int print_paths()
 #include <gwenhywfar/text.h>
 #include <gwenhywfar/gui.h>
 #include <gwenhywfar/inetaddr.h>
+#include <gwenhywfar/inetsocket.h>
+#include <gwenhywfar/cryptdefs.h>
+#include <gwenhywfar/crypthead.h>
+#include <gwenhywfar/sighead.h>
 #include <gwenhywfar/fslock.h>
 #include <gwenhywfar/error.h>
 #ifndef OS_WIN32
@@ -589,6 +593,132 @@ static int check_crypto_tlv_os_security(void)
     ASSERT(GWEN_FSLock_Lock(fl, 1000, 0)==GWEN_FSLock_ResultOk);
     ASSERT(GWEN_FSLock_Unlock(fl)==GWEN_FSLock_ResultOk);
     GWEN_FSLock_free(fl);
+  }
+
+  /* 6. PIN transforms, Date/Timestamp/TLV/Tag16/Padd/KeySym/SmallTresor/CryptMsg/SocketSet hardening */
+  {
+    unsigned char pinBuf[16];
+    unsigned int pinLen;
+    GWEN_BUFFER *b;
+    GWEN_BUFFER *enc;
+    GWEN_BUFFER *dec;
+    GWEN_TLV *tlv;
+    GWEN_CRYPT_KEY *gk;
+    GWEN_CRYPTHEAD *ch;
+    GWEN_SIGHEAD *sh;
+    GWEN_SOCKETSET *ss;
+    const uint8_t bigTlv5[7]={0x04, 0x85, 0x01, 0x00, 0x00, 0x00, 0x00};
+    const uint8_t dupCh[]={
+      0x01, 0x03, 0x00, 'k', 'e', 'y',
+      0x01, 0x03, 0x00, 'k', '2', '2',
+      0x04, 0x04, 0x00, 1, 2, 3, 4,
+      0x04, 0x04, 0x00, 5, 6, 7, 8
+    };
+    const uint8_t dupSh[]={
+      0x01, 0x02, 0x00, 'k', '1',
+      0x01, 0x02, 0x00, 'k', '2',
+      0x04, 0x11, 0x00, '2','0','2','6','0','1','0','1','-','0','0',':','0','0',':','0','0',
+      0x04, 0x11, 0x00, '2','0','2','6','0','1','0','2','-','0','0',':','0','0',':','0','0'
+    };
+
+    /* PIN transforms: valid round-trips and bounds checks */
+    memset(pinBuf, 0, sizeof(pinBuf));
+    memcpy(pinBuf, "12345", 5);
+    pinLen=5;
+    ASSERT(GWEN_Crypt_TransformPin(GWEN_Crypt_PinEncoding_Ascii, GWEN_Crypt_PinEncoding_FPin2,
+                                   pinBuf, sizeof(pinBuf), &pinLen)==0);
+    ASSERT(pinLen==8);
+    ASSERT(GWEN_Crypt_TransformPin(GWEN_Crypt_PinEncoding_FPin2, GWEN_Crypt_PinEncoding_Ascii,
+                                   pinBuf, sizeof(pinBuf), &pinLen)==0);
+    ASSERT(pinLen==5 && memcmp(pinBuf, "12345", 5)==0);
+
+    ASSERT(GWEN_Crypt_TransformPin(GWEN_Crypt_PinEncoding_Ascii, GWEN_Crypt_PinEncoding_Bcd,
+                                   pinBuf, sizeof(pinBuf), &pinLen)==0);
+    ASSERT(GWEN_Crypt_TransformPin(GWEN_Crypt_PinEncoding_Bcd, GWEN_Crypt_PinEncoding_Ascii,
+                                   pinBuf, sizeof(pinBuf), &pinLen)==0);
+    ASSERT(pinLen==5 && memcmp(pinBuf, "12345", 5)==0);
+
+    ASSERT(GWEN_Crypt_TransformPin(GWEN_Crypt_PinEncoding_Ascii, GWEN_Crypt_PinEncoding_Bin,
+                                   pinBuf, sizeof(pinBuf), &pinLen)==0);
+    ASSERT(GWEN_Crypt_TransformPin(GWEN_Crypt_PinEncoding_Bin, GWEN_Crypt_PinEncoding_Ascii,
+                                   pinBuf, sizeof(pinBuf), &pinLen)==0);
+    ASSERT(pinLen==5 && memcmp(pinBuf, "12345", 5)==0);
+
+    /* Zero-length FPIN2 decode & OOB pinLen > bufLength & NULL args */
+    memset(pinBuf, 0xff, 8);
+    pinBuf[0]=0x20;
+    pinLen=8;
+    ASSERT(GWEN_Crypt_TransformPin(GWEN_Crypt_PinEncoding_FPin2, GWEN_Crypt_PinEncoding_Ascii,
+                                   pinBuf, 8, &pinLen)==0 && pinLen==0);
+    pinLen=14;
+    ASSERT(GWEN_Crypt_TransformPin(GWEN_Crypt_PinEncoding_Ascii, GWEN_Crypt_PinEncoding_FPin2,
+                                   pinBuf, 8, &pinLen)<0);
+    pinLen=100;
+    ASSERT(GWEN_Crypt_TransformPin(GWEN_Crypt_PinEncoding_Ascii, GWEN_Crypt_PinEncoding_Bin,
+                                   pinBuf, 8, &pinLen)<0);
+    ASSERT(GWEN_Crypt_TransformPin(GWEN_Crypt_PinEncoding_Ascii, GWEN_Crypt_PinEncoding_Bcd,
+                                   NULL, 8, &pinLen)<0);
+
+    /* Date / Timestamp bounds */
+    ASSERT(GWEN_Date_fromGregorian(0, 1, 1)==NULL);
+    ASSERT(GWEN_Date_fromGregorian(10000, 1, 1)==NULL);
+    ASSERT(GWEN_Timestamp_new(2026, 99, 1, 0, 0, 0)==NULL);
+    ASSERT(GWEN_Timestamp_new(10000, 1, 1, 0, 0, 0)==NULL);
+    ASSERT(GWEN_Timestamp_fromInt64(-1)==NULL);
+
+    /* TLV 64-bit length overflow in ReadHeader */
+    tlv=GWEN_TLV_new();
+    ASSERT(GWEN_TLV_ReadHeader(tlv, bigTlv5, sizeof(bigTlv5), 1)<0);
+    GWEN_TLV_free(tlv);
+
+    /* Tag16 NULL / invalid startPos / >64KiB checks */
+    ASSERT(GWEN_Tag16_newCopy(1, 4, NULL)==NULL);
+    ASSERT(GWEN_Tag16_fromBuffer2(NULL, 10, 1)==NULL);
+    b=GWEN_Buffer_new(0, 64, 0, 1);
+    ASSERT(GWEN_Tag16_EndTagInBuffer(0, NULL)<0);
+    ASSERT(GWEN_Tag16_EndTagInBuffer(-1, b)<0);
+    ASSERT(GWEN_Tag16_EndTagInBuffer(0, b)<0);
+
+    /* Padd negative dstSize / invalid block size checks */
+    ASSERT(GWEN_Padd_PaddWithIso9796_2(b, -1)<0);
+    ASSERT(GWEN_Padd_PaddWithPkcs1Bt1(b, -1)<0);
+    ASSERT(GWEN_Padd_PaddWithPkcs1Bt2(b, -1)<0);
+    ASSERT(GWEN_Padd_PaddWithAnsiX9_23ToMultipleOf(b, 0)<0);
+    ASSERT(GWEN_Padd_PaddWithAnsiX9_23ToMultipleOf(b, 256)<0);
+    ASSERT(GWEN_Padd_PaddWithZkaToMultipleOf(b, 0)<0);
+    ASSERT(GWEN_Padd_PaddWithZkaToMultipleOf(b, 256)<0);
+    GWEN_Buffer_free(b);
+
+    /* KeySym_Generate must use matching malloc/free allocator (verified under ASan) */
+    gk=GWEN_Crypt_KeyAes128_Generate(GWEN_Crypt_CryptMode_Cbc, 16, 0);
+    ASSERT(gk!=NULL);
+    GWEN_Crypt_Key_free(gk);
+
+    /* SmallTresor round-trip and slen > 0xffff guard */
+    enc=GWEN_Buffer_new(0, 256, 0, 1);
+    dec=GWEN_Buffer_new(0, 256, 0, 1);
+    ASSERT(GWEN_SmallTresor_Encrypt((const uint8_t *)"hello-tresor", 12, "pw", enc, 2, 1)==0);
+    ASSERT(GWEN_SmallTresor_Decrypt((const uint8_t *)GWEN_Buffer_GetStart(enc),
+                                    GWEN_Buffer_GetUsedBytes(enc), "pw", dec, 2, 1)==0);
+    ASSERT(GWEN_Buffer_GetUsedBytes(dec)==12 && memcmp(GWEN_Buffer_GetStart(dec), "hello-tresor", 12)==0);
+    ASSERT(GWEN_SmallTresor_Encrypt((const uint8_t *)"x", 0x10000U, "pw", enc, 1, 1)<0);
+    GWEN_Buffer_free(dec);
+    GWEN_Buffer_free(enc);
+
+    /* Duplicate TLVs in CryptHead/SigHead/SigTail must not leak (verified under LSan) */
+    ch=GWEN_CryptHead_fromBuffer(dupCh, (uint32_t)sizeof(dupCh));
+    ASSERT(ch!=NULL && strcmp(GWEN_CryptHead_GetKeyName(ch), "k22")==0);
+    GWEN_CryptHead_free(ch);
+    sh=GWEN_SigHead_fromBuffer(dupSh, (uint32_t)sizeof(dupSh));
+    ASSERT(sh!=NULL && strcmp(GWEN_SigHead_GetKeyName(sh), "k2")==0);
+    GWEN_SigHead_free(sh);
+
+    /* SocketSet_Clear must reset count */
+    ss=GWEN_SocketSet_new();
+    ASSERT(ss!=NULL);
+    ASSERT(GWEN_SocketSet_Clear(ss)==0);
+    ASSERT(GWEN_SocketSet_GetSocketCount(ss)==0);
+    GWEN_SocketSet_free(ss);
   }
 
   return 0;
