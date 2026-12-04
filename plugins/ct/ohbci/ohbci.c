@@ -277,12 +277,14 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
                                gid);
     if (rv) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Error asking for PIN, aborting (%d)", rv);
+      memset(password, 0, sizeof(password));
       return rv;
     }
 
     if (strlen(password)<GWEN_CRYPT_TOKEN_OHBCI_PINMINLENGTH) {
       DBG_ERROR(GWEN_LOGDOMAIN,
                 "Your program returned a shorter PIN than instructed!");
+      memset(password, 0, sizeof(password));
       return GWEN_ERROR_GENERIC;
     }
 
@@ -296,6 +298,7 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
       if (rv) {
         DBG_ERROR(GWEN_LOGDOMAIN,
                   "Could not create key data from password (%d)", rv);
+        memset(password, 0, sizeof(password));
         return GWEN_ERROR_GENERIC;
       }
     }
@@ -313,6 +316,7 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
         else {
           DBG_ERROR(GWEN_LOGDOMAIN, "Could not create key data from password (%d)", rv);
         }
+        memset(password, 0, sizeof(password));
         return GWEN_ERROR_GENERIC;
       }
     }
@@ -325,6 +329,7 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
       if (rv) {
         DBG_ERROR(GWEN_LOGDOMAIN,
                   "Could not create key data from password (%d)", rv);
+        memset(password, 0, sizeof(password));
         return GWEN_ERROR_GENERIC;
       }
     }
@@ -336,9 +341,11 @@ int GWEN_Crypt_TokenOHBCI__EnsurePassword(GWEN_CRYPT_TOKEN *ct,
     else {
       DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected crypto tag %d",
                 lct->cryptoTag);
-      abort();
+      memset(password, 0, sizeof(password));
+      return GWEN_ERROR_BAD_DATA;
     }
 
+    memset(password, 0, sizeof(password));
     lct->passWordIsSet=1;
   }
 
@@ -746,6 +753,7 @@ void GWEN_Crypt_TokenOHBCI__DecodeKey(GWEN_UNUSED GWEN_CRYPT_TOKEN *ct,
     tlv=GWEN_Tag16_fromBuffer(dbuf, 0);
     if (!tlv) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Bad file (no TLV)");
+      GWEN_Buffer_free(dbuf);
       return;
     }
     p=0;
@@ -768,14 +776,20 @@ void GWEN_Crypt_TokenOHBCI__DecodeKey(GWEN_UNUSED GWEN_CRYPT_TOKEN *ct,
       break;
 
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_KEY_OWNER:
-      GWEN_DB_SetCharValue(node,
-                           GWEN_DB_FLAGS_OVERWRITE_VARS,
-                           "keyOwner",
-                           p);
+      if (p)
+        GWEN_DB_SetCharValue(node,
+                             GWEN_DB_FLAGS_OVERWRITE_VARS,
+                             "keyOwner",
+                             p);
       break;
 
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_KEY_VERSION:
-      assert(p);
+      if (!p) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Empty key version tag");
+        GWEN_Tag16_free(tlv);
+        GWEN_Buffer_free(dbuf);
+        return;
+      }
       GWEN_DB_SetIntValue(node,
                           GWEN_DB_FLAGS_OVERWRITE_VARS,
                           "keyVersion",
@@ -783,7 +797,12 @@ void GWEN_Crypt_TokenOHBCI__DecodeKey(GWEN_UNUSED GWEN_CRYPT_TOKEN *ct,
       break;
 
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_KEY_NUMBER:
-      assert(p);
+      if (!p) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Empty key number tag");
+        GWEN_Tag16_free(tlv);
+        GWEN_Buffer_free(dbuf);
+        return;
+      }
       GWEN_DB_SetIntValue(node,
                           GWEN_DB_FLAGS_OVERWRITE_VARS,
                           "keyNumber",
@@ -933,7 +952,12 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
 
     switch (GWEN_Tag16_GetTagType(tlv)) {
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_VERSION_MAJOR:
-      assert(p);
+      if (!p) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Empty major version tag");
+        GWEN_Tag16_free(tlv);
+        GWEN_Crypt_Token_Context_free(fct);
+        return GWEN_ERROR_BAD_DATA;
+      }
       i=atoi(p);
       DBG_INFO(GWEN_LOGDOMAIN, "OHBCI: Major version: %d", i);
       if (i!=GWEN_CRYPT_TOKEN_OHBCI_VMAJOR) {
@@ -951,7 +975,12 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
       break;
 
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_VERSION_MINOR:
-      assert(p);
+      if (!p) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Empty minor version tag");
+        GWEN_Tag16_free(tlv);
+        GWEN_Crypt_Token_Context_free(fct);
+        return GWEN_ERROR_BAD_DATA;
+      }
       i=atoi(p);
       DBG_INFO(GWEN_LOGDOMAIN, "OHBCI: Minor version: %d", i);
       if (i>GWEN_CRYPT_TOKEN_OHBCI_VMINOR) {
@@ -973,7 +1002,12 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
       break;
 
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_SEQ:
-      assert(p);
+      if (!p) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Empty sequence tag");
+        GWEN_Tag16_free(tlv);
+        GWEN_Crypt_Token_Context_free(fct);
+        return GWEN_ERROR_BAD_DATA;
+      }
       localSignSeq=atoi(p);
       if (localSignSeq==0)
         localSignSeq=1;
@@ -1002,12 +1036,14 @@ int GWEN_Crypt_TokenOHBCI__Decode(GWEN_CRYPT_TOKEN *ct, GWEN_BUFFER *dbuf)
 
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_SERVER_PORT:
       /* new in 1.4 */
-      GWEN_Crypt_Token_Context_SetPort(fct, atoi(p));
+      if (p)
+        GWEN_Crypt_Token_Context_SetPort(fct, atoi(p));
       break;
 
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_REMOTE_SEQ:
       /* new in 1.4 */
-      remoteSignSeq=atoi(p);
+      if (p)
+        remoteSignSeq=atoi(p);
       break;
 
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_USER_PUBSIGNKEY:
@@ -1723,8 +1759,8 @@ int GWEN_Crypt_TokenOHBCI__DecryptFile16(GWEN_CRYPT_TOKEN *ct,
 
     switch (GWEN_Tag16_GetTagType(tlv)) {
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_HEADER:
-      if (strcasecmp(p, GWEN_CRYPT_TOKEN_OHBCI_NAME)!=0) {
-        DBG_ERROR(GWEN_LOGDOMAIN, "Bad header (%s)", p);
+      if (!p || strcasecmp(p, GWEN_CRYPT_TOKEN_OHBCI_NAME)!=0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Bad header (%s)", p ? p : "(null)");
         free(p);
         GWEN_Tag16_free(tlv);
         return -1;
@@ -1732,6 +1768,11 @@ int GWEN_Crypt_TokenOHBCI__DecryptFile16(GWEN_CRYPT_TOKEN *ct,
       break;
 
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_VERSION_MAJOR:
+      if (!p) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Empty major version tag");
+        GWEN_Tag16_free(tlv);
+        return -1;
+      }
       i=atoi(p);
       if (i!=GWEN_CRYPT_TOKEN_OHBCI_VMAJOR) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Unsupported keyfile version (%d)", i);
@@ -1747,6 +1788,11 @@ int GWEN_Crypt_TokenOHBCI__DecryptFile16(GWEN_CRYPT_TOKEN *ct,
       break;
 
     case GWEN_CRYPT_TOKEN_OHBCI_TAG_VERSION_MINOR:
+      if (!p) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Empty minor version tag");
+        GWEN_Tag16_free(tlv);
+        return -1;
+      }
       i=atoi(p);
       if (i>GWEN_CRYPT_TOKEN_OHBCI_VMINOR) {
         DBG_WARN(GWEN_LOGDOMAIN,

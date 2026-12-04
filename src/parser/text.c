@@ -660,7 +660,11 @@ char *GWEN_Text_ToHex(const char *src, unsigned l,
   unsigned int pos;
   unsigned int size;
 
-  if ((l*2)+1 > maxsize) {
+  if (buffer==NULL || (l>0 && src==NULL)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid arguments for ToHex");
+    return 0;
+  }
+  if (l>(((unsigned int)-1)-1U)/2U || (l*2U)+1U > maxsize) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small");
     return 0;
   }
@@ -1777,6 +1781,8 @@ double _checkSimilarity(const char *s1, const char *s2, int ign)
     } /* while */
   }
 
+  if (nboth==0)
+    return 100.0;
   pc=(nmatch*100)/nboth;
   return pc;
 }
@@ -2018,6 +2024,10 @@ int GWEN_Text_ConvertCharset(const char *fromCharset,
                              const char *text, int len,
                              GWEN_BUFFER *tbuf)
 {
+  if (len<0 || (len>0 && text==NULL) || tbuf==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid arguments for ConvertCharset (len=%d)", len);
+    return GWEN_ERROR_INVALID;
+  }
   if (len) {
     if (fromCharset && *fromCharset && toCharset && *toCharset &&
         strcasecmp(fromCharset, toCharset)!=0) {
@@ -2034,48 +2044,51 @@ int GWEN_Text_ConvertCharset(const char *fromCharset,
                   fromCharset, toCharset);
       }
       else {
-        char *outbuf;
-        char *pOutbuf;
+        char outbuf[1024];
         /* Some systems have iconv in libc, some have it in libiconv
          (OSF/1 and those with the standalone portable GNU libiconv
          installed). Check which one is available. The define
          ICONV_CONST will be "" or "const" accordingly. */
         ICONV_CONST char *pInbuf;
         size_t inLeft;
-        size_t outLeft;
-        size_t done;
-        size_t space;
+        int convRv=0;
 
         /* convert */
-        pInbuf=(char *)text;
+        pInbuf=(ICONV_CONST char *)text;
+        inLeft=(size_t)len;
+        for (;;) {
+          char *pOutbuf=outbuf;
+          size_t outLeft=sizeof(outbuf);
+          size_t done;
+          size_t produced;
 
-        outLeft=len*2;
-        space=outLeft;
-        outbuf=(char *)malloc(outLeft);
-        assert(outbuf);
-
-        inLeft=len;
-        pInbuf=(char *)text;
-        pOutbuf=outbuf;
-        done=iconv(ic, &pInbuf, &inLeft, &pOutbuf, &outLeft);
-        if (done==(size_t)-1) {
-          DBG_ERROR(GWEN_LOGDOMAIN, "Error in conversion: %s (%d)",
-                    strerror(errno), errno);
-          free(outbuf);
-          iconv_close(ic);
-          return GWEN_ERROR_GENERIC;
+          done=iconv(ic, &pInbuf, &inLeft, &pOutbuf, &outLeft);
+          produced=sizeof(outbuf)-outLeft;
+          if (produced>0) {
+            int arv=GWEN_Buffer_AppendBytes(tbuf, outbuf, (uint32_t)produced);
+            if (arv<0) {
+              convRv=arv;
+              break;
+            }
+          }
+          if (done==(size_t)-1) {
+            if (errno==E2BIG && produced>0)
+              continue;
+            DBG_ERROR(GWEN_LOGDOMAIN, "Error in conversion: %s (%d)",
+                      strerror(errno), errno);
+            convRv=GWEN_ERROR_GENERIC;
+            break;
+          }
+          break;
         }
-
-        GWEN_Buffer_AppendBytes(tbuf, outbuf, space-outLeft);
-        free(outbuf);
         DBG_DEBUG(GWEN_LOGDOMAIN, "Conversion done.");
         iconv_close(ic);
-        return 0;
+        return convRv;
       }
 #endif
     }
 
-    GWEN_Buffer_AppendBytes(tbuf, text, len);
+    return GWEN_Buffer_AppendBytes(tbuf, text, (uint32_t)len);
   }
   return 0;
 }
@@ -2145,9 +2158,10 @@ int GWEN_Text_ReplaceVars(const char *s, GWEN_BUFFER *dbuf, GWEN_TEXT_REPLACE_VA
             DBG_ERROR(GWEN_LOGDOMAIN, "Empty variable name in code");
             return GWEN_ERROR_BAD_DATA;
           }
-          rawName=(char *) malloc(len+1);
-          assert(rawName);
-          memmove(rawName, pStart, len);
+          rawName=(char *) malloc((size_t)len+1);
+          if (rawName==NULL)
+            return GWEN_ERROR_MEMORY_FULL;
+          memmove(rawName, pStart, (size_t)len);
           rawName[len]=0;
 
           index=_splitVariableNameInNameAndIndex(rawName, &name, &maxLen);

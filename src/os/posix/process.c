@@ -280,7 +280,7 @@ GWEN_PROCESS_STATE GWEN_Process_Start(GWEN_PROCESS *pr,
   if (pr->folder) {
     if (chdir(pr->folder)) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Aborting due to error on chdir(%s): %s", pr->folder, strerror(errno));
-      exit(2);
+      _exit(2);
     }
   }
 
@@ -325,7 +325,7 @@ int _setupArgsAndExec(const char *prg, const char *args)
   /* if we reach this point an error occurred */
   DBG_ERROR(GWEN_LOGDOMAIN, "Could not start program \"%s\": %s",
             prg, strerror(errno));
-  exit(EXIT_FAILURE);
+  _exit(EXIT_FAILURE);
 
 }
 
@@ -380,7 +380,7 @@ void _setupPipeRedirectionsInParent(GWEN_PROCESS *pr)
   if (pr->filesStderr[0]!=-1) {
     close(pr->filesStderr[1]);
     pr->filesStderr[1]=-1;
-    pr->stdErr=GWEN_SyncIo_File_fromFd(pr->filesStdout[0]);
+    pr->stdErr=GWEN_SyncIo_File_fromFd(pr->filesStderr[0]);
   }
 }
 

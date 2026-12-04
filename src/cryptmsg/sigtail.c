@@ -89,8 +89,14 @@ GWEN_SIGTAIL *GWEN_SigTail_fromBuffer(const uint8_t *p, uint32_t l)
           break;
 
         case GWEN_SIGTAIL_TLV_SIGNUM:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            st->signatureNumber=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              st->signatureNumber=i;
+          }
           break;
 
         default:

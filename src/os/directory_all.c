@@ -396,7 +396,10 @@ int GWEN_Directory_GetTmpDirectory(char *buffer, unsigned int size)
 #endif  /* !OS_WIN32 */
   }
 
-  strncpy(buffer, tmp_dir, size);
+  if (size==0)
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  strncpy(buffer, tmp_dir, size-1);
+  buffer[size-1]=0;
   return 0;
 }
 
@@ -422,7 +425,7 @@ int GWEN_Directory_GetAllEntries(const char *folder,
     if (strcmp(buffer, ".")!=0 &&
         strcmp(buffer, "..")!=0 &&
         (mask==NULL ||
-         GWEN_Text_ComparePattern(buffer+1, mask, 0)!=-1))
+         GWEN_Text_ComparePattern(buffer, mask, 0)!=-1))
       GWEN_StringList_AppendString(sl, buffer, 0, 1);
   }
 
@@ -457,8 +460,8 @@ int GWEN_Directory_GetFileEntriesWithType(const char *folder,
   pos=GWEN_Buffer_GetPos(pbuf);
 
   while (0==GWEN_Directory_Read(d, buffer+1, sizeof(buffer)-2)) {
-    if (strcmp(buffer, ".")!=0 &&
-        strcmp(buffer, "..")!=0 &&
+    if (strcmp(buffer+1, ".")!=0 &&
+        strcmp(buffer+1, "..")!=0 &&
         (mask==NULL ||
          GWEN_Text_ComparePattern(buffer+1, mask, 0)!=-1)) {
       struct stat st;
@@ -477,6 +480,7 @@ int GWEN_Directory_GetFileEntriesWithType(const char *folder,
     }
   }
 
+  GWEN_Buffer_free(pbuf);
   GWEN_Directory_Close(d);
   GWEN_Directory_free(d);
   return 0;
@@ -511,7 +515,7 @@ int GWEN_Directory_GetFileEntries(const char *folder, GWEN_STRINGLIST *sl,
     if (strcmp(buffer, ".")!=0 &&
         strcmp(buffer, "..")!=0 &&
         (mask==NULL ||
-         GWEN_Text_ComparePattern(buffer+1, mask, 0)!=-1)) {
+         GWEN_Text_ComparePattern(buffer, mask, 0)!=-1)) {
       struct stat st;
 
       GWEN_Buffer_AppendString(pbuf, buffer);
@@ -557,7 +561,7 @@ int GWEN_Directory_GetDirEntries(const char *folder, GWEN_STRINGLIST *sl,
     if (strcmp(buffer, ".")!=0 &&
         strcmp(buffer, "..")!=0 &&
         (mask==NULL ||
-         GWEN_Text_ComparePattern(buffer+1, mask, 0)!=-1)) {
+         GWEN_Text_ComparePattern(buffer, mask, 0)!=-1)) {
       struct stat st;
 
       GWEN_Buffer_AppendString(pbuf, buffer);

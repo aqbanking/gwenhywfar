@@ -86,25 +86,44 @@ GWEN_CRYPTHEAD *GWEN_CryptHead_fromBuffer(const uint8_t *p, uint32_t l)
           break;
 
         case GWEN_CRYPTHEAD_TLV_KEYNUM:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            ch->keyNumber=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              ch->keyNumber=i;
+          }
           break;
 
         case GWEN_CRYPTHEAD_TLV_KEYVER:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            ch->keyVersion=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              ch->keyVersion=i;
+          }
           break;
 
         case GWEN_CRYPTHEAD_TLV_KEY:
           ch->pKey=(uint8_t *)malloc(subtagLen);
-          assert(ch->pKey);
-          memmove(ch->pKey, subtagPtr, subtagLen);
-          ch->lKey=subtagLen;
+          if (ch->pKey) {
+            memmove(ch->pKey, subtagPtr, subtagLen);
+            ch->lKey=subtagLen;
+          }
           break;
 
         case GWEN_CRYPTHEAD_TLV_CRYPTPROFILE:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            ch->cryptProfile=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              ch->cryptProfile=i;
+          }
           break;
 
         default:

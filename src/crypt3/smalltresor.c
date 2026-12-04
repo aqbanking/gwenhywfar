@@ -358,8 +358,9 @@ int GWEN_SmallTresor_Decrypt(const uint8_t *p,
   GWEN_MDIGEST *md;
   uint8_t key[BLOWFISH_KEYSIZE];
 
-  if (len<2) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid data length");
+  if (p==NULL || password==NULL || dst==NULL || len<2 ||
+      passwordIterations<=0 || cryptIterations<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid SmallTresor decrypt parameters");
     return GWEN_ERROR_INVALID;
   }
 
@@ -384,8 +385,11 @@ int GWEN_SmallTresor_Decrypt(const uint8_t *p,
   len-=2+lDest;
 
   /* check size */
-  if (len<(BLOWFISH_KEYSIZE*cryptIterations)) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Data too small");
+  if ((uint32_t)cryptIterations>((uint32_t)-1)/BLOWFISH_KEYSIZE ||
+      len<(uint32_t)(BLOWFISH_KEYSIZE*cryptIterations) ||
+      (len % 8)!=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Data too small or unaligned");
+    memset(key, 0, sizeof(key));
     return GWEN_ERROR_INVALID;
   }
 
@@ -396,6 +400,7 @@ int GWEN_SmallTresor_Decrypt(const uint8_t *p,
   pDest=(uint8_t *)GWEN_Buffer_GetPosPointer(tbuf1);
   lDest=len;
   rv=_decodeData(p, len, pDest, &lDest, key);
+  memset(key, 0, sizeof(key));
   if (rv<0) {
     GWEN_Buffer_free(tbuf1);
     return rv;
@@ -427,27 +432,38 @@ int GWEN_SmallTresor_Decrypt(const uint8_t *p,
   len=GWEN_Buffer_GetUsedBytes(tbuf2);
 
   /* skip random bytes at the beginning */
-  lDest=(p[0]<<8)+p[1];
-  if (lDest>len-2) {
+  if (len<2) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Truncated random area header");
+    GWEN_Buffer_free(tbuf2);
+    return GWEN_ERROR_BAD_DATA;
+  }
+  lDest=((uint32_t)p[0]<<8)+(uint32_t)p[1];
+  if (lDest>len-2U) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Invalid random area length");
     GWEN_Buffer_free(tbuf2);
     return GWEN_ERROR_BAD_DATA;
   }
-  p+=2+lDest;
-  len-=2+lDest;
+  p+=2U+lDest;
+  len-=2U+lDest;
 
   /* get size of data */
-  lDest=(p[0]<<8)+p[1];
-  if (lDest>len-2) {
+  if (len<2) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Truncated data length header");
+    GWEN_Buffer_free(tbuf2);
+    return GWEN_ERROR_BAD_DATA;
+  }
+  lDest=((uint32_t)p[0]<<8)+(uint32_t)p[1];
+  if (lDest>len-2U) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Invalid data length");
     GWEN_Buffer_free(tbuf2);
     return GWEN_ERROR_BAD_DATA;
   }
-  p+=2;
-  len-=2;
-  GWEN_Buffer_AppendBytes(dst, (const char *) p, lDest);
-
+  p+=2U;
+  len-=2U;
+  rv=GWEN_Buffer_AppendBytes(dst, (const char *) p, lDest);
   GWEN_Buffer_free(tbuf2);
+  if (rv<0)
+    return rv;
 
   return 0;
 }

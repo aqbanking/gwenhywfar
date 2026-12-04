@@ -625,6 +625,7 @@ int GWEN_MDigest_CheckFileTree(GWEN_MDIGEST *md,
                             GWEN_StringList_Count(sl));
       GWEN_StringList_free(savedList);
       GWEN_StringList_free(sl);
+      return GWEN_ERROR_VERIFY;
     }
     else
       GWEN_Gui_ProgressLog2(pid, GWEN_LoggerLevel_Warning,

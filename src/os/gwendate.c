@@ -36,6 +36,8 @@
 
 #include <time.h>
 #include <ctype.h>
+#include <limits.h>
+#include <string.h>
 
 
 
@@ -202,23 +204,19 @@ GWEN_DATE *GWEN_Date_fromLocalTime(time_t t)
 time_t GWEN_Date_toLocalTime(const GWEN_DATE *gd)
 {
   struct tm ti;
-  struct tm *tp;
   time_t tt;
 
-  tt=time(0);
-  tp=localtime(&tt);
-  assert(tp);
-  memmove(&ti, tp, sizeof(ti));
+  if (gd==NULL)
+    return (time_t)-1;
+  memset(&ti, 0, sizeof(ti));
   ti.tm_sec=0;
   ti.tm_min=0;
   ti.tm_hour=0;
   ti.tm_year=gd->year-1900;
   ti.tm_mon=gd->month-1;
   ti.tm_mday=gd->day;
-  ti.tm_yday=0;
-  ti.tm_wday=0;
+  ti.tm_isdst=-1;
   tt=mktime(&ti);
-  assert(tt!=(time_t)-1);
   return tt;
 }
 
@@ -279,9 +277,16 @@ GWEN_DATE *GWEN_Date_fromString(const char *s)
 #if 1
   if (s && strlen(s)>7) {
     int y, m, d;
+    int k;
     GWEN_DATE *result;
     const char *originalPtr;
 
+    for (k=0; k<8; k++) {
+      if (!isdigit((unsigned char)s[k])) {
+        DBG_INFO(GWEN_LOGDOMAIN, "Bad date string [%s]", s);
+        return NULL;
+      }
+    }
     originalPtr=s;
     y=*(s++)-'0';
     y*=10;
@@ -353,7 +358,7 @@ int GWEN_Date_DaysInMonth(const GWEN_DATE *gd)
 
 int _daysInMonth(int month, int year)
 {
-  if (month>12) {
+  if (month<1 || month>12) {
     DBG_INFO(GWEN_LOGDOMAIN, "Bad month %d", month);
     return GWEN_ERROR_GENERIC;
   }
@@ -500,17 +505,21 @@ GWEN_DATE *GWEN_Date_fromStringWithTemplate(const char *s, const char *tmpl)
       }
       i=0;
       while (*p) {
-        if (!isdigit((int)*p))
+        if (!isdigit((unsigned char)*p))
           break;
         if (*p==*t)
           break;
+        if (i>(INT_MAX-((*p)-'0'))/10) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Integer overflow parsing date string");
+          return 0;
+        }
         i*=10;
         i+=(*p)-'0';
         p++;
       } /* while */
     }
     else {
-      if (isdigit((int)*p))
+      if (isdigit((unsigned char)*p))
         i=(*p)-'0';
       else
         i=-1;
@@ -525,7 +534,7 @@ GWEN_DATE *GWEN_Date_fromStringWithTemplate(const char *s, const char *tmpl)
     else {
       switch (*t) {
       case 'Y':
-        if (i==-1) {
+        if (i==-1 || year>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
@@ -533,7 +542,7 @@ GWEN_DATE *GWEN_Date_fromStringWithTemplate(const char *s, const char *tmpl)
         year+=i;
         break;
       case 'M':
-        if (i==-1) {
+        if (i==-1 || month>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
@@ -541,7 +550,7 @@ GWEN_DATE *GWEN_Date_fromStringWithTemplate(const char *s, const char *tmpl)
         month+=i;
         break;
       case 'D':
-        if (i==-1) {
+        if (i==-1 || day>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }

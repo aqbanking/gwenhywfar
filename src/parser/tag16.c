@@ -142,10 +142,11 @@ const void *GWEN_Tag16_GetTagData(const GWEN_TAG16 *tag)
 
 GWEN_TAG16 *GWEN_Tag16_fromBuffer(GWEN_BUFFER *mbuf, GWEN_UNUSED int isBerTlv)
 {
-
   GWEN_TAG16 *tag;
 
-  tag=GWEN_Tag16_fromBuffer2((const uint8_t*) GWEN_Buffer_GetPosPointer(mbuf), GWEN_Buffer_GetUsedBytes(mbuf), 1);
+  if (mbuf==NULL)
+    return NULL;
+  tag=GWEN_Tag16_fromBuffer2((const uint8_t*) GWEN_Buffer_GetPosPointer(mbuf), GWEN_Buffer_GetBytesLeft(mbuf), 1);
   if (tag)
     GWEN_Buffer_IncrementPos(mbuf, tag->tagSize);
   return tag;
@@ -400,7 +401,11 @@ void GWEN_Tag16_WriteTagToBuffer(unsigned int tagType, const uint8_t *s, int siz
 
 void _writeTagToBuffer(unsigned int tagType, const uint8_t *p, int size, GWEN_BUFFER *buf)
 {
-  if (GWEN_Buffer_AllocRoom(buf, size+3)==0) {
+  if (buf==NULL || size<0 || size>65535 || (size>0 && p==NULL)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid TAG16 write parameters (size=%d)", size);
+    return;
+  }
+  if (GWEN_Buffer_AllocRoom(buf, (uint32_t)size+3U)==0) {
     uint8_t *posPtr;
 
     posPtr=(uint8_t*) GWEN_Buffer_GetPosPointer(buf);
@@ -408,8 +413,8 @@ void _writeTagToBuffer(unsigned int tagType, const uint8_t *p, int size, GWEN_BU
     *(posPtr++)=size & 0xff;
     *(posPtr++)=(size>>8) & 0xff;
     if (size)
-      memmove(posPtr, p, size);
-    GWEN_Buffer_IncrementPos(buf, size+3);
+      memmove(posPtr, p, (size_t)size);
+    GWEN_Buffer_IncrementPos(buf, (uint32_t)size+3U);
     GWEN_Buffer_AdjustUsedBytes(buf);
   }
   else {

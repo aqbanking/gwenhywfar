@@ -192,12 +192,15 @@ int GWEN_Crypt__TransformFromFPIN2(unsigned char *buffer,
   if (cnt>bufLength) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Converted pin is too long (%d>%d)",
               cnt, bufLength);
+    memset(newBuf, 0, newSize);
     free(newBuf);
     return GWEN_ERROR_BUFFER_OVERFLOW;
   }
 
   memset(buffer, 0, bufLength);
   memmove(buffer, newBuf, cnt);
+  memset(newBuf, 0, newSize);
+  free(newBuf);
   *pinLength=cnt;
   return 0;
 }
@@ -215,9 +218,16 @@ int GWEN_Crypt__TransformFromBin(unsigned char *buffer,
 
   if (*pinLength==0)
     return 0;
+  if (*pinLength>bufLength) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "PIN length exceeds buffer length (%u>%u)",
+              *pinLength, bufLength);
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
 
   newSize=*pinLength;
   newBuf=(unsigned char *)malloc(newSize);
+  if (newBuf==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
   p=newBuf;
 
   for (i=0; i<*pinLength; i++) {
@@ -226,13 +236,15 @@ int GWEN_Crypt__TransformFromBin(unsigned char *buffer,
     c=buffer[i];
     if (c>9) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Invalid element in pin (a digit > 9)");
+      memset(newBuf, 0, newSize);
       free(newBuf);
       return GWEN_ERROR_INVALID;
     }
-    *p=c+'0';
+    *(p++)=c+'0';
   }
   memset(buffer, 0, bufLength);
   memmove(buffer, newBuf, *pinLength);
+  memset(newBuf, 0, newSize);
   free(newBuf);
 
   return 0;

@@ -1191,17 +1191,20 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__GetContextIdList(GWEN_CRYPT_TOKEN *ct,
     ctx=GWEN_Crypt_Token_Context_List_Next(ctx);
   }
 
-  /* store number of entries */
-  *pCount=i;
-
   /* if no buffer given just return number of keys */
-  if (pIdList==NULL)
+  if (pIdList==NULL) {
+    *pCount=i;
     return 0;
+  }
 
   if (*pCount<i) {
     DBG_INFO(GWEN_LOGDOMAIN, "Buffer too small");
+    *pCount=i;
     return GWEN_ERROR_BUFFER_OVERFLOW;
   }
+
+  /* store number of entries */
+  *pCount=i;
 
   i=1;
   ctx=GWEN_Crypt_Token_Context_List_First(lct->contextList);

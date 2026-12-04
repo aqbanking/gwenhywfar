@@ -89,22 +89,33 @@ GWEN_SIGHEAD *GWEN_SigHead_fromBuffer(const uint8_t *p, uint32_t l)
           break;
 
         case GWEN_SIGHEAD_TLV_KEYNUM:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            sh->keyNumber=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              sh->keyNumber=i;
+          }
           break;
 
         case GWEN_SIGHEAD_TLV_KEYVER:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            sh->keyVersion=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              sh->keyVersion=i;
+          }
           break;
 
         case GWEN_SIGHEAD_TLV_DATETIME:
           if (subtagLen<128) {
             char dt[128];
 
-            dt[0]=0;
-            strncpy(dt, (const char *) subtagPtr, sizeof(dt)-1);
-            dt[sizeof(dt)-1]=0;
+            memcpy(dt, subtagPtr, subtagLen);
+            dt[subtagLen]=0;
             sh->dateTime=GWEN_Time_fromUtcString(dt, "YYYYMMDD-hh:mm:ss");
             if (sh->dateTime==NULL) {
               DBG_ERROR(GWEN_LOGDOMAIN, "Bad format of dateTime [%s]", dt);
@@ -122,13 +133,25 @@ GWEN_SIGHEAD *GWEN_SigHead_fromBuffer(const uint8_t *p, uint32_t l)
           break;
 
         case GWEN_SIGHEAD_TLV_SIGPROFILE:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            sh->signatureProfile=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              sh->signatureProfile=i;
+          }
           break;
 
         case GWEN_SIGHEAD_TLV_SIGNUM:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            sh->signatureNumber=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              sh->signatureNumber=i;
+          }
           break;
 
         default:

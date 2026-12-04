@@ -284,6 +284,318 @@ int print_paths()
 
 
 
+#include <gwenhywfar/tlv.h>
+#include <gwenhywfar/tag16.h>
+#include <gwenhywfar/mdigest.h>
+#include <gwenhywfar/cryptkeysym.h>
+#include <gwenhywfar/smalltresor.h>
+#include <gwenhywfar/timestamp.h>
+#include <gwenhywfar/text.h>
+#include <gwenhywfar/gui.h>
+#include <gwenhywfar/inetaddr.h>
+#include <gwenhywfar/fslock.h>
+#include <gwenhywfar/error.h>
+#ifndef OS_WIN32
+# include <unistd.h>
+#endif
+
+static int check_crypto_tlv_os_security(void)
+{
+  /* 1. Padding security tests (ZKA, ISO9796-2, PKCS#1 BT1/BT2, PKCS#1 PSS, ISO9796) */
+  {
+    GWEN_BUFFER *b;
+    uint8_t zeros16[16];
+    uint8_t zkaFull[16];
+    uint8_t btBad[20];
+    uint8_t isoBad[16];
+    uint8_t pssBuf[129];
+    uint8_t hash32[32];
+    GWEN_MDIGEST *md;
+    int rv;
+
+    memset(zeros16, 0, sizeof(zeros16));
+    b=GWEN_Buffer_new(0, 64, 0, 1);
+    GWEN_Buffer_AppendBytes(b, (const char *)zeros16, sizeof(zeros16));
+    ASSERT(GWEN_Padd_UnpaddWithZkaFromMultipleOf(b, 16)<0);
+
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendString(b, "0123456789abcdef");
+    ASSERT(GWEN_Padd_UnpaddWithZkaFromMultipleOf(b, 16)<0);
+
+    memset(zkaFull, 0, sizeof(zkaFull));
+    zkaFull[0]=0x80;
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendBytes(b, (const char *)zkaFull, sizeof(zkaFull));
+    ASSERT(GWEN_Padd_UnpaddWithZkaFromMultipleOf(b, 16)==0);
+    ASSERT(GWEN_Buffer_GetUsedBytes(b)==0);
+
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendString(b, "hello-zka");
+    ASSERT(GWEN_Padd_PaddWithZka(b)==0);
+    ASSERT(GWEN_Padd_UnpaddWithZka(b)==0);
+    ASSERT(strcmp(GWEN_Buffer_GetStart(b), "hello-zka")==0);
+
+    /* ISO9796-2 OOB zero scan & missing 0xbc trailer */
+    memset(isoBad, 0, sizeof(isoBad));
+    isoBad[0]=0x60;
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendBytes(b, (const char *)isoBad, sizeof(isoBad));
+    ASSERT(GWEN_Padd_UnpaddWithIso9796_2(b)<0);
+    isoBad[15]=0xbc;
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendBytes(b, (const char *)isoBad, sizeof(isoBad));
+    ASSERT(GWEN_Padd_UnpaddWithIso9796_2(b)<0);
+    isoBad[1]=0x01;
+    isoBad[15]=0xbb;
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendBytes(b, (const char *)isoBad, sizeof(isoBad));
+    ASSERT(GWEN_Padd_UnpaddWithIso9796_2(b)<0);
+
+    /* ISO9796 stack overflow guard (>20 bytes) */
+    memset(hash32, 0x42, sizeof(hash32));
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendBytes(b, (const char *)hash32, sizeof(hash32));
+    ASSERT(GWEN_Padd_PaddWithISO9796(b)<0);
+
+    /* PKCS#1 BT1/BT2: empty buffer, missing 0x00 separator, non-0xFF in BT1, type confusion */
+    GWEN_Buffer_Reset(b);
+    ASSERT(GWEN_Padd_UnpaddWithPkcs1Bt1(b)<0);
+    ASSERT(GWEN_Padd_UnpaddWithPkcs1Bt2(b)<0);
+
+    memset(btBad, 0xff, sizeof(btBad));
+    btBad[0]=0x00;
+    btBad[1]=0x01;
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendBytes(b, (const char *)btBad, sizeof(btBad));
+    ASSERT(GWEN_Padd_UnpaddWithPkcs1Bt1(b)<0);
+
+    btBad[5]=0xfe;
+    btBad[12]=0x00;
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendBytes(b, (const char *)btBad, sizeof(btBad));
+    ASSERT(GWEN_Padd_UnpaddWithPkcs1Bt1(b)<0);
+
+    /* Valid BT1 rejected by BT2, accepted by BT1 */
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendString(b, "sig");
+    ASSERT(GWEN_Padd_PaddWithPkcs1Bt1(b, 32)==0);
+    ASSERT(GWEN_Padd_UnpaddWithPkcs1Bt2(b)<0);
+    ASSERT(GWEN_Padd_UnpaddWithPkcs1Bt1(b)==0);
+    ASSERT(strcmp(GWEN_Buffer_GetStart(b), "sig")==0);
+
+    /* Valid BT2 rejected by BT1, accepted by BT2 */
+    GWEN_Buffer_Reset(b);
+    GWEN_Buffer_AppendString(b, "key");
+    ASSERT(GWEN_Padd_PaddWithPkcs1Bt2(b, 32)==0);
+    ASSERT(GWEN_Padd_UnpaddWithPkcs1Bt1(b)<0);
+    ASSERT(GWEN_Padd_UnpaddWithPkcs1Bt2(b)==0);
+    ASSERT(strcmp(GWEN_Buffer_GetStart(b), "key")==0);
+    GWEN_Buffer_free(b);
+
+    /* PKCS#1 PSS bounds, 0xbc trailer, and ((nbits-1)&7)==0 leading zero check */
+    md=GWEN_MDigest_Sha256_new();
+    ASSERT(md!=NULL);
+    ASSERT(GWEN_Padd_AddPkcs1Pss(pssBuf, 10, 1024, hash32, 32, 32, md)==GWEN_ERROR_BUFFER_OVERFLOW);
+    ASSERT(GWEN_Padd_AddPkcs1Pss(pssBuf, sizeof(pssBuf), 64, hash32, 32, 32, md)<0);
+    ASSERT(GWEN_Padd_VerifyPkcs1Pss(pssBuf, 0, 1024, hash32, 32, 32, md)<0);
+
+    rv=GWEN_Padd_AddPkcs1Pss(pssBuf, 128, 1024, hash32, 32, 32, md);
+    ASSERT(rv==128);
+    ASSERT(GWEN_Padd_VerifyPkcs1Pss(pssBuf, 128, 1024, hash32, 32, 32, md)==0);
+    pssBuf[127]=0xbd; /* tamper 0xbc trailer */
+    ASSERT(GWEN_Padd_VerifyPkcs1Pss(pssBuf, 128, 1024, hash32, 32, 32, md)<0);
+
+    /* 1025-bit modulus: ((nbits-1)&7)==0 -> emLen=129 with leading 0x00 byte */
+    rv=GWEN_Padd_AddPkcs1Pss(pssBuf, 129, 1025, hash32, 32, 32, md);
+    ASSERT(rv==128);
+    ASSERT(pssBuf[0]==0x00);
+    ASSERT(GWEN_Padd_VerifyPkcs1Pss(pssBuf, 129, 1025, hash32, 32, 32, md)==0);
+    pssBuf[0]=0x01; /* non-zero leading byte must fail */
+    ASSERT(GWEN_Padd_VerifyPkcs1Pss(pssBuf, 129, 1025, hash32, 32, 32, md)<0);
+    GWEN_MDigest_free(md);
+  }
+
+  /* 2. BER-TLV & GWEN_Text_ToHex overflow / OOB / recursion tests */
+  {
+    char hexSmall[16];
+    uint8_t trunc82[3]={0x04, 0x82, 0x00};
+    uint8_t trunc84[5]={0x04, 0x84, 0x80, 0x00, 0x00};
+    uint8_t wrapTlv[6]={0x04, 0x84, 0x80, 0x00, 0x00, 0x00};
+    uint8_t ffTlv[3]={0x04, 0xff, 0x01};
+    GWEN_BUFFER *tb;
+    GWEN_TLV *tlv;
+    GWEN_DB_NODE *db;
+    uint32_t tll=99;
+    int i;
+
+    ASSERT(GWEN_Text_ToHex("a", 0x80000000U, hexSmall, sizeof(hexSmall))==NULL);
+
+    tb=GWEN_Buffer_new(0, 64, 0, 1);
+    GWEN_Buffer_AppendBytes(tb, (const char *)trunc82, sizeof(trunc82));
+    GWEN_Buffer_Rewind(tb);
+    ASSERT(GWEN_TLV_fromBuffer(tb, 1)==NULL);
+
+    tlv=GWEN_TLV_new();
+    ASSERT(GWEN_TLV_ReadHeader(tlv, trunc82, sizeof(trunc82), 1)<0);
+    ASSERT(GWEN_TLV_ReadHeader(tlv, trunc84, sizeof(trunc84), 1)<0);
+    GWEN_TLV_free(tlv);
+
+    db=GWEN_DB_Group_new("tlv");
+    GWEN_Buffer_Reset(tb);
+    GWEN_Buffer_AppendBytes(tb, (const char *)wrapTlv, sizeof(wrapTlv));
+    GWEN_Buffer_Rewind(tb);
+    ASSERT(GWEN_TLV_Buffer_To_DB(db, tb, (int)sizeof(wrapTlv))<0);
+
+    GWEN_Buffer_Reset(tb);
+    GWEN_Buffer_AppendBytes(tb, (const char *)ffTlv, sizeof(ffTlv));
+    GWEN_Buffer_Rewind(tb);
+    ASSERT(GWEN_TLV_Buffer_To_DB(db, tb, (int)sizeof(ffTlv))<0);
+
+    /* Deep BER-TLV constructed nesting (>64) must fail cleanly */
+    GWEN_Buffer_Reset(tb);
+    for (i=0; i<70; i++) {
+      GWEN_Buffer_AppendByte(tb, (char)0x30);
+      GWEN_Buffer_AppendByte(tb, (char)(138-i*2));
+    }
+    GWEN_Buffer_Rewind(tb);
+    ASSERT(GWEN_TLV_Buffer_To_DB(db, tb, (int)GWEN_Buffer_GetUsedBytes(tb))<0);
+    GWEN_DB_Group_free(db);
+
+    GWEN_Buffer_Reset(tb);
+    ASSERT(GWEN_TLV_ParseLength(tb, &tll)==0 && tll==0);
+    GWEN_Buffer_free(tb);
+  }
+
+  /* 3. TAG16 GetBytesLeft OOB read prevention */
+  {
+    uint8_t raw[15];
+    GWEN_BUFFER *tb;
+    GWEN_TAG16 *t1;
+    GWEN_TAG16 *t2;
+
+    memset(raw, 'A', sizeof(raw));
+    raw[0]=1; raw[1]=8; raw[2]=0; /* 3+8 = 11 bytes */
+    raw[11]=2; raw[12]=10; raw[13]=0; /* claims 10 bytes, only 1 byte left (10 <= total 15) */
+    tb=GWEN_Buffer_new(0, 32, 0, 1);
+    GWEN_Buffer_AppendBytes(tb, (const char *)raw, sizeof(raw));
+    GWEN_Buffer_Rewind(tb);
+    t1=GWEN_Tag16_fromBuffer(tb, 0);
+    ASSERT(t1!=NULL);
+    GWEN_Tag16_free(t1);
+    t2=GWEN_Tag16_fromBuffer(tb, 0);
+    ASSERT(t2==NULL);
+    GWEN_Buffer_free(tb);
+  }
+
+  /* 4. KeySym output bounds, SetKeyData no double-free, fromDb algo mapping & SmallTresor */
+  {
+    uint8_t key16[16];
+    uint8_t pt[16];
+    uint8_t ct[16];
+    uint8_t dec[16];
+    uint32_t outLen;
+    GWEN_CRYPT_KEY *k;
+    GWEN_CRYPT_KEY *k2;
+    GWEN_DB_NODE *db;
+    GWEN_BUFFER *outBuf;
+
+    memset(key16, 0x11, sizeof(key16));
+    memset(pt, 0x33, sizeof(pt));
+    k=GWEN_Crypt_KeyAes128_fromData(GWEN_Crypt_CryptMode_Cbc, 16, key16, sizeof(key16));
+    ASSERT(k!=NULL);
+
+    outLen=8;
+    ASSERT(GWEN_Crypt_Key_Encipher(k, pt, 16, ct, &outLen)==GWEN_ERROR_BUFFER_OVERFLOW);
+    outLen=16;
+    ASSERT(GWEN_Crypt_Key_Encipher(k, pt, 16, ct, &outLen)==0);
+    outLen=8;
+    ASSERT(GWEN_Crypt_Key_Decipher(k, ct, 16, dec, &outLen)==GWEN_ERROR_BUFFER_OVERFLOW);
+
+    /* Round-trip through generic GWEN_Crypt_KeySym_fromDb must open AES128, not wrong enum */
+    db=GWEN_DB_Group_new("key");
+    ASSERT(GWEN_Crypt_KeySym_toDb(k, db)==0);
+    k2=GWEN_Crypt_KeySym_fromDb(GWEN_Crypt_CryptMode_Cbc, db);
+    ASSERT(k2!=NULL);
+    GWEN_Crypt_KeyAes128_SetIV(k2, NULL, 0);
+    outLen=16;
+    ASSERT(GWEN_Crypt_Key_Decipher(k2, ct, 16, dec, &outLen)==0);
+    ASSERT(memcmp(pt, dec, 16)==0);
+    GWEN_Crypt_Key_free(k2);
+    GWEN_DB_Group_free(db);
+
+    /* SetKeyData error (invalid key length 3 for AES128) must NOT free k */
+    ASSERT(GWEN_Crypt_KeyAes128_SetKeyData(k, key16, 3)<0);
+    GWEN_Crypt_Key_free(k);
+
+    /* SmallTresor negative cryptIterations must fail cleanly */
+    outBuf=GWEN_Buffer_new(0, 64, 0, 1);
+    ASSERT(GWEN_SmallTresor_Decrypt(pt, 16, "pw", outBuf, 1, -1)<0);
+    GWEN_Buffer_free(outBuf);
+  }
+
+  /* 5. Similarity div-by-zero, ConvertCharset 3x expansion, Gui_ConvertString fixed buffer, Date/Timestamp & OS */
+  {
+    GWEN_BUFFER *cb;
+    GWEN_BUFFER *fixed;
+    char fixedRaw[4];
+    char tmpSmall[4];
+    const char euros[4]={(char)0xa4, (char)0xa4, (char)0xa4, (char)0xa4};
+    char tmpDir[256];
+    char lockPath[320];
+    GWEN_FSLOCK *fl;
+
+    ASSERT(GWEN_Text_CheckSimilarity("", "", 0)==100.0);
+
+    cb=GWEN_Buffer_new(0, 8, 0, 1);
+    ASSERT(GWEN_Text_ConvertCharset("ISO-8859-15", "UTF-8", euros, 4, cb)==0);
+#ifdef HAVE_ICONV
+    ASSERT(GWEN_Buffer_GetUsedBytes(cb)==12);
+#endif
+    GWEN_Buffer_free(cb);
+
+    fixed=GWEN_Buffer_new(fixedRaw, (uint32_t)sizeof(fixedRaw), 0, 0);
+    GWEN_Buffer_SubMode(fixed, GWEN_BUFFER_MODE_DYNAMIC | GWEN_BUFFER_MODE_ABORT_ON_MEMFULL);
+    ASSERT(GWEN_Gui_ConvertString(euros, 4, fixed, "ISO-8859-15", "UTF-8")<0);
+    GWEN_Buffer_free(fixed);
+
+    ASSERT(GWEN_Date_fromString("2026AB01")==NULL);
+    ASSERT(GWEN_Date_fromStringWithTemplate("99999999999999999999-01-01", "*Y-MM-DD")==NULL);
+    ASSERT(GWEN_Timestamp_fromString("20260101XX0000")==NULL);
+
+    memset(tmpSmall, 'Z', sizeof(tmpSmall));
+    ASSERT(GWEN_Directory_GetTmpDirectory(tmpSmall, sizeof(tmpSmall))==0);
+    ASSERT(tmpSmall[sizeof(tmpSmall)-1]=='\0');
+
+#ifndef OS_WIN32
+    {
+      GWEN_INETADDRESS *ia;
+      char addrBuf[32];
+
+      ia=GWEN_InetAddr_new(GWEN_AddressFamilyUnix);
+      ASSERT(ia!=NULL);
+      ASSERT(GWEN_InetAddr_GetAddress(ia, addrBuf, sizeof(addrBuf))==0);
+      GWEN_InetAddr_free(ia);
+    }
+#endif
+
+    ASSERT(GWEN_Directory_GetTmpDirectory(tmpDir, sizeof(tmpDir))==0);
+#ifndef OS_WIN32
+    snprintf(lockPath, sizeof(lockPath), "%s/gwen-testlib-lock-%ld", tmpDir, (long)getpid());
+#else
+    snprintf(lockPath, sizeof(lockPath), "%s\\gwen-testlib-lock", tmpDir);
+#endif
+    fl=GWEN_FSLock_new(lockPath, GWEN_FSLock_TypeFile);
+    ASSERT(fl!=NULL);
+    ASSERT(GWEN_FSLock_Lock(fl, 1000, 0)==GWEN_FSLock_ResultOk);
+    ASSERT(GWEN_FSLock_Unlock(fl)==GWEN_FSLock_ResultOk);
+    GWEN_FSLock_free(fl);
+  }
+
+  return 0;
+}
+
+
+
 int check2()
 {
   const char *testString="01234567890123456789";
@@ -341,7 +653,7 @@ int check2()
   GWEN_Buffer_free(buf2);
   GWEN_Buffer_free(buf1);
 
-  return 0;
+  return check_crypto_tlv_os_security();
 }
 
 

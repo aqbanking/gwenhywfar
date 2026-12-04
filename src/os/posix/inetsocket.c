@@ -142,9 +142,16 @@ int GWEN_SocketSet_AddSocket(GWEN_SOCKETSET *ssp,
     DBG_INFO(GWEN_LOGDOMAIN, "Socket is not connected, can not add");
     return GWEN_ERROR_NOT_OPEN;
   }
+  if (sp->socket<0 || sp->socket>=FD_SETSIZE) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Socket fd %d out of FD_SETSIZE (%d) range",
+              sp->socket, (int)FD_SETSIZE);
+    return GWEN_ERROR_INVALID;
+  }
   ssp->highest=(ssp->highest<sp->socket)?sp->socket:ssp->highest;
-  FD_SET(sp->socket, &(ssp->set));
-  ssp->count++;
+  if (!FD_ISSET(sp->socket, &(ssp->set))) {
+    FD_SET(sp->socket, &(ssp->set));
+    ssp->count++;
+  }
   return 0;
 }
 
@@ -155,9 +162,16 @@ int GWEN_SocketSet_RemoveSocket(GWEN_SOCKETSET *ssp,
 {
   assert(ssp);
   assert(sp);
-  ssp->highest=(ssp->highest<sp->socket)?sp->socket:ssp->highest;
-  FD_CLR(sp->socket, &(ssp->set));
-  ssp->count--;
+  if (sp->socket<0 || sp->socket>=FD_SETSIZE) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Socket fd %d out of FD_SETSIZE (%d) range",
+              sp->socket, (int)FD_SETSIZE);
+    return GWEN_ERROR_INVALID;
+  }
+  if (FD_ISSET(sp->socket, &(ssp->set))) {
+    FD_CLR(sp->socket, &(ssp->set));
+    if (ssp->count>0)
+      ssp->count--;
+  }
   return 0;
 }
 
@@ -168,6 +182,8 @@ int GWEN_SocketSet_HasSocket(GWEN_SOCKETSET *ssp,
 {
   assert(ssp);
   assert(sp);
+  if (sp->socket<0 || sp->socket>=FD_SETSIZE)
+    return 0;
   return FD_ISSET(sp->socket, &(ssp->set));
 }
 
@@ -464,15 +480,9 @@ int GWEN_Socket_Select(GWEN_SOCKETSET *rs,
     rv=select(h+1, s1, s2, s3, 0);
   }
   else {
-    uint32_t tmicro;
-    uint32_t tsecs;
-
-    tmicro=timeout*1000;
-    tsecs=tmicro/1000000UL;
-    tmicro%=1000000UL;
-    /* return immediately */
-    tv.tv_sec=tsecs;
-    tv.tv_usec=tmicro;
+    /* Avoid uint32_t overflow in timeout * 1000 for large timeouts (>71 min) */
+    tv.tv_sec=(time_t)(timeout/1000);
+    tv.tv_usec=(suseconds_t)((timeout%1000)*1000);
 
 #if 0
     {

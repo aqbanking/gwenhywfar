@@ -40,6 +40,11 @@
 #include <gwenhywfar/smalltresor.h>
 
 #include <errno.h>
+#ifndef OS_WIN32
+# include <fcntl.h>
+# include <sys/stat.h>
+# include <unistd.h>
+#endif
 
 
 
@@ -163,9 +168,36 @@ static int writeToFile(FILE *f, const char *p, int len)
 static int writeFile(const char *fname, const char *p, int len)
 {
   FILE *f;
+#ifndef OS_WIN32
+  int fd;
+  int openFlags=O_WRONLY|O_CREAT|O_TRUNC;
 
+#ifdef O_NOFOLLOW
+  openFlags|=O_NOFOLLOW;
+#endif
+  fd=open(fname, openFlags, S_IRUSR|S_IWUSR);
+  if (fd==-1) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "open(%s): %s",
+              fname, strerror(errno));
+    return GWEN_ERROR_IO;
+  }
+  f=fdopen(fd, "wb");
+  if (!f) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "fdopen(%s): %s",
+              fname, strerror(errno));
+    close(fd);
+    return GWEN_ERROR_IO;
+  }
+#else
   f=fopen(fname, "wb");
-  if (f) {
+  if (!f) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "fopen(%s): %s",
+              fname, strerror(errno));
+    return GWEN_ERROR_IO;
+  }
+#endif
+
+  {
     int rv;
 
     rv=writeToFile(f, p, len);
@@ -175,14 +207,10 @@ static int writeFile(const char *fname, const char *p, int len)
       return rv;
     }
     if (fclose(f)) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "here (%d)", rv);
-      return rv;
+      DBG_ERROR(GWEN_LOGDOMAIN, "fclose(%s): %s",
+                fname, strerror(errno));
+      return GWEN_ERROR_IO;
     }
-  }
-  else {
-    DBG_ERROR(GWEN_LOGDOMAIN, "fopen(%s): %s",
-              fname, strerror(errno));
-    return GWEN_ERROR_IO;
   }
 
   return 0;
@@ -348,7 +376,7 @@ static int GWEN_PasswordStore_ReadDecryptFile(GWEN_PASSWD_STORE *sto, GWEN_BUFFE
         /* reset buffer */
         GWEN_Buffer_Crop(secbuf, 0, pos1);
         GWEN_Buffer_free(sbuf);
-        return rv;
+        return GWEN_ERROR_BAD_DATA;
       }
     }
   } /* for */
