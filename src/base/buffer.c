@@ -49,12 +49,20 @@ GWEN_BUFFER *GWEN_Buffer_new(char *buffer,
   GWEN_NEW_OBJECT(GWEN_BUFFER, bf);
   bf->_refCount=1;
   if (!buffer) {
-    /* allocate buffer */
-    bf->realPtr=(char *)GWEN_Memory_malloc(size?(size+1):0);
-    assert(bf->realPtr);
+    /* allocate buffer (always allocate at least 1 byte for trailing NUL and reject uint32_t wrap) */
+    if (size==(uint32_t)-1) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Buffer size would wrap");
+      GWEN_FREE_OBJECT(bf);
+      return NULL;
+    }
+    bf->realPtr=(char *)GWEN_Memory_malloc(size+1U);
+    if (!bf->realPtr) {
+      GWEN_FREE_OBJECT(bf);
+      return NULL;
+    }
     bf->ptr=bf->realPtr;
-    bf->realBufferSize=size+1;
-    bf->bufferSize=size+1;
+    bf->realBufferSize=size+1U;
+    bf->bufferSize=size+1U;
     bf->flags=GWEN_BUFFER_FLAGS_OWNED;
     bf->bytesUsed=used;
     bf->ptr[0]=0;
@@ -293,13 +301,13 @@ int GWEN_Buffer_AllocRoom(GWEN_BUFFER *bf, uint32_t size)
     return GWEN_ERROR_PERMISSIONS;
   }
 
-  if ((bf->bytesUsed+(size+1))<(bf->bytesUsed)) {
+  if (size==(uint32_t)-1 || bf->bytesUsed>(uint32_t)-1-(size+1U)) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Adding size would wrap counters!");
     return GWEN_ERROR_BUFFER_OVERFLOW;
   }
 
   /*DBG_VERBOUS(GWEN_LOGDOMAIN, "Allocating %d bytes", size);*/
-  if (bf->bytesUsed+(size+1) > bf->bufferSize) {
+  if (bf->bytesUsed+(size+1U) > bf->bufferSize) {
     /* need to realloc */
     uint32_t nsize;
     uint32_t noffs;
@@ -319,23 +327,41 @@ int GWEN_Buffer_AllocRoom(GWEN_BUFFER *bf, uint32_t size)
     reserved=bf->ptr-bf->realPtr;
     /* this is the raw number of bytes we need (we always add a NULL
      * character) */
-    nsize=bf->bytesUsed+(size+1)-bf->bufferSize;
-    /* round it up */
-    nsize=(nsize+(bf->step-1));
-    nsize&=~(bf->step-1);
-    /* store number of additional bytes to allocate */
-    noffs=nsize;
-    /* add current size to it */
-    nsize+=bf->realBufferSize;
-    if (nsize>bf->hardLimit) {
+    nsize=bf->bytesUsed+(size+1U)-bf->bufferSize;
+    /* check raw requirement against wrap and hardLimit first */
+    if (nsize>(uint32_t)-1-bf->realBufferSize ||
+        nsize+bf->realBufferSize==(uint32_t)-1) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Realloc size would wrap buffer size!");
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
+    if (nsize+bf->realBufferSize>bf->hardLimit) {
       DBG_ERROR(GWEN_LOGDOMAIN,
                 "Size is beyond hard limit (%d>%d)",
-                (int) nsize, (int)(bf->hardLimit));
+                (int)(nsize+bf->realBufferSize), (int)(bf->hardLimit));
       if (bf->mode & GWEN_BUFFER_MODE_ABORT_ON_MEMFULL) {
         abort();
       }
       return GWEN_ERROR_BUFFER_OVERFLOW;
     }
+    /* round it up, clamping to hardLimit so large step never rejects a valid fit */
+    if (bf->step>1U) {
+      uint32_t maxDelta=bf->hardLimit-bf->realBufferSize;
+
+      if (bf->hardLimit==(uint32_t)-1 && maxDelta>0)
+        maxDelta--;
+      if (nsize>(uint32_t)-1-(bf->step-1U)) {
+        nsize=maxDelta;
+      }
+      else {
+        uint32_t rounded=(nsize+(bf->step-1U)) & ~(bf->step-1U);
+
+        nsize=(rounded>maxDelta)?maxDelta:rounded;
+      }
+    }
+    /* store number of additional bytes to allocate */
+    noffs=nsize;
+    /* add current size to it */
+    nsize+=bf->realBufferSize;
     /*DBG_VERBOUS(GWEN_LOGDOMAIN, "Reallocating from %d to %d bytes", bf->bufferSize, nsize);*/
     if (bf->realPtr==NULL) {
       p=GWEN_Memory_malloc(nsize?(nsize+1):0);
@@ -379,18 +405,29 @@ int GWEN_Buffer_AppendBytes(GWEN_BUFFER *bf,
     return GWEN_ERROR_PERMISSIONS;
   }
 
-  rv=GWEN_Buffer_AllocRoom(bf, size+1);
+  if (size==(uint32_t)-1) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Append size would wrap counters");
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
+  if (size>0 && !buffer) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing source buffer");
+    return GWEN_ERROR_INVALID;
+  }
+
+  rv=GWEN_Buffer_AllocRoom(bf, size);
   if (rv<0) {
     DBG_DEBUG(GWEN_LOGDOMAIN, "called from here");
     return rv;
   }
 
-  memmove(bf->ptr+bf->bytesUsed, buffer, size);
+  if (size>0)
+    memmove(bf->ptr+bf->bytesUsed, buffer, size);
   if (bf->pos==bf->bytesUsed)
     bf->pos+=size;
   bf->bytesUsed+=size;
   /* append a NULL to allow using the buffer as ASCIIZ string */
-  bf->ptr[bf->bytesUsed]=0;
+  if (bf->ptr && bf->bytesUsed<bf->bufferSize)
+    bf->ptr[bf->bytesUsed]=0;
   return 0;
 }
 
@@ -480,8 +517,9 @@ int GWEN_Buffer_AdjustUsedBytes(GWEN_BUFFER *bf)
                 bf->pos);
       bf->bytesUsed=bf->pos;
     }
-    /* append a NULL to allow using the buffer as ASCIIZ string */
-    bf->ptr[bf->bytesUsed]=0; /* TODO: This has to be checked (is it okay to add a byte here?)! */
+    /* append a NULL to allow using the buffer as ASCIIZ string when space exists */
+    if (bf->ptr && bf->bytesUsed<bf->bufferSize)
+      bf->ptr[bf->bytesUsed]=0;
     return 0;
   }
   else {
@@ -534,7 +572,9 @@ uint32_t GWEN_Buffer_GetMaxUnsegmentedWrite(GWEN_BUFFER *bf)
 {
   assert(bf);
 
-  return (bf->bufferSize-(bf->bytesUsed+1));
+  if (bf->bufferSize==0 || bf->bytesUsed>=bf->bufferSize-1U)
+    return 0;
+  return (bf->bufferSize-1U)-bf->bytesUsed;
 }
 
 
@@ -746,7 +786,7 @@ int GWEN_Buffer_InsertRoom(GWEN_BUFFER *bf,
                            uint32_t size)
 {
   char *p;
-  int i;
+  uint32_t i;
   int rv;
 
   assert(bf);
@@ -759,6 +799,11 @@ int GWEN_Buffer_InsertRoom(GWEN_BUFFER *bf,
     return GWEN_ERROR_PERMISSIONS;
   }
 
+  if (bf->pos>bf->bytesUsed) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Position exceeds used bytes");
+    return GWEN_ERROR_INVALID;
+  }
+
   if (bf->pos==0) {
     if (bf->bytesUsed==0) {
       /* no bytes used, simply return */
@@ -769,16 +814,21 @@ int GWEN_Buffer_InsertRoom(GWEN_BUFFER *bf,
       }
       bf->bytesUsed+=size;
       /* append "0" behind buffer */
-      bf->ptr[bf->bytesUsed]=0;
+      if (bf->ptr && bf->bytesUsed<bf->bufferSize)
+        bf->ptr[bf->bytesUsed]=0;
       return 0;
     }
     else {
-      if ((bf->ptr - bf->realPtr) >= (int)size) {
+      size_t reserved=(size_t)(bf->ptr - bf->realPtr);
+
+      if (reserved>=(size_t)size &&
+          size<=(uint32_t)-1-bf->bytesUsed &&
+          size<=(uint32_t)-1-bf->bufferSize) {
         /* simply occupy the reserved space */
         bf->ptr-=size;
         bf->bytesUsed+=size;
         bf->bufferSize+=size;
-        GWEN_Buffer_AdjustBookmarks(bf, bf->pos, size);
+        GWEN_Buffer_AdjustBookmarks(bf, bf->pos, (int)size);
         return 0;
       }
     }
@@ -797,8 +847,9 @@ int GWEN_Buffer_InsertRoom(GWEN_BUFFER *bf,
     memmove(p+size, p, i);
   bf->bytesUsed+=size;
   /* append "0" behind buffer */
-  bf->ptr[bf->bytesUsed]=0;
-  GWEN_Buffer_AdjustBookmarks(bf, bf->pos, size);
+  if (bf->ptr && bf->bytesUsed<bf->bufferSize)
+    bf->ptr[bf->bytesUsed]=0;
+  GWEN_Buffer_AdjustBookmarks(bf, bf->pos, (int)size);
   return 0;
 }
 
@@ -807,7 +858,7 @@ int GWEN_Buffer_InsertRoom(GWEN_BUFFER *bf,
 int GWEN_Buffer_RemoveRoom(GWEN_BUFFER *bf, uint32_t size)
 {
   char *p;
-  int i;
+  uint32_t i;
 
   assert(bf);
 
@@ -819,7 +870,7 @@ int GWEN_Buffer_RemoveRoom(GWEN_BUFFER *bf, uint32_t size)
     return GWEN_ERROR_PERMISSIONS;
   }
 
-  if (bf->bytesUsed<size+bf->pos) {
+  if (bf->pos>bf->bytesUsed || size>bf->bytesUsed-bf->pos) {
     /* can't remove more bytes than we have */
     return GWEN_ERROR_INVALID;
   }
@@ -834,12 +885,14 @@ int GWEN_Buffer_RemoveRoom(GWEN_BUFFER *bf, uint32_t size)
     /* we need to get the rest closer */
     p=bf->ptr+bf->pos+size;
     i=bf->bytesUsed-bf->pos-size;
-    memmove(bf->ptr+bf->pos, p, i);
+    if (i>0)
+      memmove(bf->ptr+bf->pos, p, i);
     bf->bytesUsed-=size;
   }
 
   /* append "0" behind buffer */
-  bf->ptr[bf->bytesUsed]=0;
+  if (bf->ptr && bf->bytesUsed<bf->bufferSize)
+    bf->ptr[bf->bytesUsed]=0;
   GWEN_Buffer_AdjustBookmarks(bf, bf->pos, -((int)size));
 
   return 0;
@@ -852,8 +905,9 @@ int GWEN_Buffer_ReplaceBytes(GWEN_BUFFER *bf,
                              const char *buffer,
                              uint32_t size)
 {
-  int32_t d;
   int rv;
+
+  assert(bf);
 
   if (bf->mode & GWEN_BUFFER_MODE_READONLY) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Read-only mode");
@@ -863,20 +917,30 @@ int GWEN_Buffer_ReplaceBytes(GWEN_BUFFER *bf,
     return GWEN_ERROR_PERMISSIONS;
   }
 
-  /* either insert or remove bytes */
-  d=size-rsize;
-  if (d<0) {
-    rv=GWEN_Buffer_RemoveRoom(bf, -d);
+  if (bf->pos>bf->bytesUsed || rsize>bf->bytesUsed-bf->pos) {
+    DBG_ERROR(GWEN_LOGDOMAIN,
+              "Replace range (%u + %u) exceeds used bytes (%u)",
+              bf->pos, rsize, bf->bytesUsed);
+    return GWEN_ERROR_INVALID;
   }
-  else if (d>0) {
-    rv=GWEN_Buffer_InsertRoom(bf, d);
+  if (size>0 && !buffer) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing replacement buffer");
+    return GWEN_ERROR_INVALID;
+  }
+
+  /* either insert or remove bytes */
+  if (size<rsize) {
+    rv=GWEN_Buffer_RemoveRoom(bf, rsize-size);
+  }
+  else if (size>rsize) {
+    rv=GWEN_Buffer_InsertRoom(bf, size-rsize);
   }
   else
     /* nothing to adjust if sizes are the same */
     rv=0;
   if (rv) {
     DBG_ERROR(GWEN_LOGDOMAIN,
-              "Error replacing %d bytes with %d bytes (%d)",
+              "Error replacing %u bytes with %u bytes (%d)",
               rsize, size, rv);
     return rv;
   }
@@ -967,7 +1031,7 @@ int GWEN_Buffer_Crop(GWEN_BUFFER *bf,
     return GWEN_ERROR_PERMISSIONS;
   }
 
-  if (pos>=bf->bufferSize) {
+  if (pos>bf->bytesUsed || pos>=bf->bufferSize) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Position outside buffer");
     return -1;
   }
@@ -987,7 +1051,8 @@ int GWEN_Buffer_Crop(GWEN_BUFFER *bf,
   if (bf->pos>bf->bytesUsed)
     bf->pos=bf->bytesUsed;
 
-  bf->ptr[bf->bytesUsed]=0;
+  if (bf->ptr && bf->bytesUsed<bf->bufferSize)
+    bf->ptr[bf->bytesUsed]=0;
   GWEN_Buffer_AdjustBookmarks(bf, offset, -offset);
 
   return 0;
@@ -1031,17 +1096,24 @@ int GWEN_Buffer_FillWithBytes(GWEN_BUFFER *bf,
     return GWEN_ERROR_PERMISSIONS;
   }
 
-  rv=GWEN_Buffer_AllocRoom(bf, size+1);
+  if (size==(uint32_t)-1) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Fill size would wrap counters");
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
+
+  rv=GWEN_Buffer_AllocRoom(bf, size);
   if (rv<0) {
     DBG_DEBUG(GWEN_LOGDOMAIN, "called from here");
     return rv;
   }
-  memset(bf->ptr+bf->bytesUsed, c, size);
+  if (size>0)
+    memset(bf->ptr+bf->bytesUsed, c, size);
   if (bf->pos==bf->bytesUsed)
     bf->pos+=size;
   bf->bytesUsed+=size;
   /* append a NULL to allow using the buffer as ASCIIZ string */
-  bf->ptr[bf->bytesUsed]=0;
+  if (bf->ptr && bf->bytesUsed<bf->bufferSize)
+    bf->ptr[bf->bytesUsed]=0;
   return 0;
 }
 
@@ -1092,40 +1164,125 @@ int GWENHYWFAR_CB GWEN_Buffer_CacheFn_Free(void *ptr)
 
 int GWEN_Buffer_AppendArgs(GWEN_BUFFER *bf, const char *fmt, ...)
 {
-
   va_list list;
   char *p;
-  int maxUnsegmentedWrite;
+  uint32_t avail;
+  uint32_t savedUsed;
   int rv;
+  int allocRv;
 
-  GWEN_Buffer_AllocRoom(bf, 256);
+  assert(bf);
+  if (!fmt) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing format string");
+    return GWEN_ERROR_INVALID;
+  }
+  if (bf->mode & GWEN_BUFFER_MODE_READONLY) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Read-only mode");
+    if (bf->mode & GWEN_BUFFER_MODE_ABORT_ON_MEMFULL) {
+      abort();
+    }
+    return GWEN_ERROR_PERMISSIONS;
+  }
+  if (bf->pos>bf->bufferSize || bf->bytesUsed>bf->bufferSize) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Buffer counters exceed buffer size");
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
 
-  maxUnsegmentedWrite=GWEN_Buffer_GetMaxUnsegmentedWrite(bf);
-  p=GWEN_Buffer_GetStart(bf)+GWEN_Buffer_GetPos(bf);
+  savedUsed=bf->bytesUsed;
+  if ((bf->mode & GWEN_BUFFER_MODE_DYNAMIC) &&
+      bf->bytesUsed<=(uint32_t)-1-257U &&
+      bf->bytesUsed+257U>bf->bufferSize) {
+    uint32_t need=(bf->bytesUsed+257U)-bf->bufferSize;
+    int canPrealloc=1;
+
+    if (bf->step>1U) {
+      if (need>(uint32_t)-1-(bf->step-1U))
+        canPrealloc=0;
+      else
+        need=(need+(bf->step-1U)) & ~(bf->step-1U);
+    }
+    if (canPrealloc &&
+        need<=(uint32_t)-1-bf->realBufferSize &&
+        (need+bf->realBufferSize)!=(uint32_t)-1 &&
+        (need+bf->realBufferSize)<=bf->hardLimit) {
+      (void)GWEN_Buffer_AllocRoom(bf, 256);
+    }
+  }
+
+  if (bf->ptr && bf->pos==bf->bytesUsed && bf->pos<bf->bufferSize) {
+    avail=bf->bufferSize-bf->pos;
+    p=GWEN_Buffer_GetStart(bf)+GWEN_Buffer_GetPos(bf);
+  }
+  else {
+    avail=0;
+    p=0;
+  }
 
   /* prepare list for va_arg */
   va_start(list, fmt);
-  rv=vsnprintf(p, maxUnsegmentedWrite, fmt, list);
+  rv=vsnprintf(p, (size_t)avail, fmt, list);
   va_end(list);
   if (rv<0) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Error on vnsprintf (%d)", rv);
+    DBG_ERROR(GWEN_LOGDOMAIN, "Error on vsnprintf (%d)", rv);
+    if (bf->ptr && savedUsed<bf->bufferSize)
+      bf->ptr[savedUsed]=0;
     return GWEN_ERROR_GENERIC;
   }
-  else if (rv>=maxUnsegmentedWrite) {
-    GWEN_Buffer_AllocRoom(bf, rv+1);
-    maxUnsegmentedWrite=GWEN_Buffer_GetMaxUnsegmentedWrite(bf);
+  else if ((uint32_t)rv>=avail) {
+    uint32_t neededFromUsed;
+
+    if (bf->ptr && savedUsed<bf->bufferSize)
+      bf->ptr[savedUsed]=0;
+    if ((uint32_t)rv==(uint32_t)-1) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Formatted output exceeds uint32_t range");
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
+    if (bf->pos>bf->bytesUsed) {
+      uint32_t gap=bf->pos-bf->bytesUsed;
+
+      if ((uint32_t)rv>(uint32_t)-1-gap)
+        return GWEN_ERROR_BUFFER_OVERFLOW;
+      neededFromUsed=gap+(uint32_t)rv;
+    }
+    else {
+      neededFromUsed=(uint32_t)rv;
+    }
+    allocRv=GWEN_Buffer_AllocRoom(bf, neededFromUsed);
+    if (allocRv<0) {
+      DBG_DEBUG(GWEN_LOGDOMAIN, "AllocRoom failed (%d)", allocRv);
+      return allocRv;
+    }
+    avail=(bf->ptr && bf->pos<bf->bufferSize)?(bf->bufferSize-bf->pos):0U;
+    if ((uint32_t)rv>=avail) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Buffer overflow after allocation");
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
     p=GWEN_Buffer_GetStart(bf)+GWEN_Buffer_GetPos(bf);
     va_start(list, fmt);
-    rv=vsnprintf(p, maxUnsegmentedWrite, fmt, list);
+    rv=vsnprintf(p, (size_t)avail, fmt, list);
     va_end(list);
     if (rv<0) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Error on vnsprintf (%d)", rv);
+      DBG_ERROR(GWEN_LOGDOMAIN, "Error on vsnprintf (%d)", rv);
+      if (bf->ptr && savedUsed<bf->bufferSize)
+        bf->ptr[savedUsed]=0;
       return GWEN_ERROR_GENERIC;
+    }
+    if ((uint32_t)rv>=avail) {
+      if (bf->ptr && savedUsed<bf->bufferSize)
+        bf->ptr[savedUsed]=0;
+      return GWEN_ERROR_BUFFER_OVERFLOW;
     }
   }
   if (rv>0) {
-    GWEN_Buffer_IncrementPos(bf, rv);
-    GWEN_Buffer_AdjustUsedBytes(bf);
+    allocRv=GWEN_Buffer_IncrementPos(bf, (uint32_t)rv);
+    if (allocRv<0)
+      return allocRv;
+    allocRv=GWEN_Buffer_AdjustUsedBytes(bf);
+    if (allocRv<0)
+      return allocRv;
+  }
+  else if (bf->ptr && bf->bytesUsed<bf->bufferSize) {
+    bf->ptr[bf->bytesUsed]=0;
   }
 
   return 0;
