@@ -1700,9 +1700,11 @@ int GWEN_XMLNode__CheckAndSetNameSpace(GWEN_XMLNODE *n,
   inUse=0;
   /* check current tag for prefix */
   if (prefix) {
-    p=strchr(n->data, ':');
+    size_t prefixLen=strlen(prefix);
+
+    p=n->data?strchr(n->data, ':'):NULL;
     if (p) {
-      if (strncasecmp(n->data, prefix, p-n->data)==0) {
+      if ((size_t)(p-n->data)==prefixLen && strncasecmp(n->data, prefix, prefixLen)==0) {
         DBG_DEBUG(GWEN_LOGDOMAIN, "Prefix \"%s\" used in tag \"%s\"",
                   prefix, n->data);
         inUse=1;
@@ -1713,19 +1715,19 @@ int GWEN_XMLNode__CheckAndSetNameSpace(GWEN_XMLNODE *n,
       /* check all attributes for prefixes */
       pr=n->properties;
       while (pr) {
-        p=strchr(pr->name, ':');
+        p=pr->name?strchr(pr->name, ':'):NULL;
         if (p) {
-          if (strncasecmp(pr->name, prefix, p-pr->name)==0) {
+          if ((size_t)(p-pr->name)==prefixLen && strncasecmp(pr->name, prefix, prefixLen)==0) {
             DBG_DEBUG(GWEN_LOGDOMAIN,
                       "Prefix \"%s\" used in attribute \"%s\" of tag \"%s\"",
-                      prefix, pr->name, n->data);
+                      prefix, pr->name, n->data?n->data:"");
             inUse=1;
             break;
           }
           else {
             DBG_DEBUG(GWEN_LOGDOMAIN,
                       "Prefix \"%s\" not used in attribute \"%s\" of tag \"%s\"",
-                      prefix, pr->name, n->data);
+                      prefix, pr->name, n->data?n->data:"");
           }
         }
         pr=pr->next;
@@ -1734,7 +1736,7 @@ int GWEN_XMLNode__CheckAndSetNameSpace(GWEN_XMLNODE *n,
   } /* if prefix */
   else {
     /* no prefix, check whether the current element hasn't any */
-    p=strchr(n->data, ':');
+    p=n->data?strchr(n->data, ':'):NULL;
     if (!p) {
       /* current tag has no prefix, check whether we have a namespace
        * declaration here */
@@ -1810,8 +1812,9 @@ int GWEN_XMLNode__CheckNameSpaceDecls3(GWEN_XMLNODE *n)
     GWEN_XMLPROPERTY *prNext;
 
     prNext=pr->next;
-    if (strcasecmp(pr->name, "xmlns")==0 ||
-        strncasecmp(pr->name, "xmlns:", 6)==0) {
+    if (pr->name &&
+        (strcasecmp(pr->name, "xmlns")==0 ||
+         strncasecmp(pr->name, "xmlns:", 6)==0)) {
       const char *prefix;
 
       prefix=strchr(pr->name, ':');

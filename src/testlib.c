@@ -264,6 +264,10 @@ static int check_xml_and_time_bounds(void)
   const char nulDataXml[]="<doc>ab\0cd</doc>";
   const char nulAttrXml[]="<doc a=\"x\0y\"/>";
   const char nulCommentXml[]="<doc><!--a\0b--></doc>";
+  const char nulTagWsXml[]="< \0doc/>";
+  const char nulEndTagXml[]="<doc></d\0oc>";
+  const char nulEndWsXml[]="<doc></doc \0>";
+  const char nulAttrWsXml[]="<doc \0a=\"1\"/>";
   const char emptyEncXml[]="<?xml version=\"1.0\" encoding=\"\"?><doc/>";
   const char bareEncXml[]="<?xml version=\"1.0\" encoding?><doc/>";
   const char nsXml[]="<root><:bare :attr=\"1\"/><ns:tag ns:attr=\"2\"/></root>";
@@ -281,6 +285,14 @@ static int check_xml_and_time_bounds(void)
   doc=GWEN_XMLNode_fromString(nulAttrXml, (int)(sizeof(nulAttrXml)-1), GWEN_XML_FLAGS_DEFAULT);
   ASSERT(doc==NULL);
   doc=GWEN_XMLNode_fromString(nulCommentXml, (int)(sizeof(nulCommentXml)-1), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+  doc=GWEN_XMLNode_fromString(nulTagWsXml, (int)(sizeof(nulTagWsXml)-1), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+  doc=GWEN_XMLNode_fromString(nulEndTagXml, (int)(sizeof(nulEndTagXml)-1), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+  doc=GWEN_XMLNode_fromString(nulEndWsXml, (int)(sizeof(nulEndWsXml)-1), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+  doc=GWEN_XMLNode_fromString(nulAttrWsXml, (int)(sizeof(nulAttrWsXml)-1), GWEN_XML_FLAGS_DEFAULT);
   ASSERT(doc==NULL);
 
   /* GWEN_XMLNode_fromString must reject NULL / negative / empty input safely and parse valid XML */
@@ -309,12 +321,12 @@ static int check_xml_and_time_bounds(void)
   ASSERT(doc!=NULL);
   ctx=GWEN_XmlCtxStore_new(doc, GWEN_XML_FLAGS_DEFAULT | GWEN_XML_FLAGS_TOLERANT_ENDTAGS);
   ASSERT(ctx!=NULL);
-  ASSERT(GWEN_XMLContext_ReadFromString(ctx, "<a><b></c>")<0);
+  ASSERT(GWEN_XMLContext_ReadFromString(ctx, "<a k=\"v\"><b></c>")<0);
   GWEN_XmlCtx_free(ctx);
   GWEN_XMLNode_free(doc);
 
-  /* NormalizeNameSpaces must handle valueless xmlns / xmlns:p properties without NULL deref */
-  doc=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, "root");
+  /* NormalizeNameSpaces must handle valueless xmlns / xmlns:p properties and NULL node data */
+  doc=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, NULL);
   ASSERT(doc!=NULL);
   GWEN_XMLNode_SetProperty(doc, "xmlns", NULL);
   GWEN_XMLNode_SetProperty(doc, "xmlns:p", NULL);

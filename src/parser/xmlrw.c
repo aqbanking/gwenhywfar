@@ -748,6 +748,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
       return chr;
     }
     uc=(unsigned char) chr;
+    if (uc==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML tag");
+      return GWEN_ERROR_BAD_DATA;
+    }
     if (uc>32)
       break;
   }
@@ -761,6 +765,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
         return chr;
       }
       uc=(unsigned char) chr;
+      if (uc==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML end tag");
+        return GWEN_ERROR_BAD_DATA;
+      }
       if (uc=='>' || uc<33)
         break;
 
@@ -779,6 +787,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
           return chr;
         }
         uc=(unsigned char) chr;
+        if (uc==0) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte after XML end tag");
+          return GWEN_ERROR_BAD_DATA;
+        }
         if (uc>32)
           break;
       }
@@ -972,6 +984,11 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
         return chr;
       }
       uc=(unsigned char) chr;
+      if (uc==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML tag attributes");
+        GWEN_Buffer_free(nbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
       if (uc>32)
         break;
     }
