@@ -127,35 +127,49 @@ int GWEN_Gui_StdPrintf(const GWEN_GUI *gui, FILE *stream,
   else {
     GWEN_BUFFER *tbuf;
     GWEN_BUFFER *outbuf;
-    int bufLen;
+    size_t bufLen;
+    int vsnRv;
     size_t spaceNeeded;
 
     tbuf=GWEN_Buffer_new(0, 256, 0, 1);
-    bufLen=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf)-1;
-    spaceNeeded=vsnprintf(GWEN_Buffer_GetStart(tbuf), bufLen, fmt, args);
-    if (spaceNeeded==(size_t) -1) {
-      fprintf(stderr, "GWEN INTERNAL ERROR: vsnprintf returned -1 on fmt=\"%s\"?\n", fmt);
+    bufLen=(size_t)(GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf)-1);
+    vsnRv=vsnprintf(GWEN_Buffer_GetStart(tbuf), bufLen, fmt, args);
+    if (vsnRv<0) {
+      fprintf(stderr, "GWEN INTERNAL ERROR: vsnprintf returned %d on fmt=\"%s\"?\n", vsnRv, fmt);
+      GWEN_Buffer_free(tbuf);
+      va_end(args);
+      return EOF;
+    }
+    spaceNeeded=(size_t)vsnRv;
+    if (spaceNeeded>(size_t)(((uint32_t)-1)/2U)-2U) {
+      GWEN_Buffer_free(tbuf);
       va_end(args);
       return EOF;
     }
     if (spaceNeeded>=bufLen) {
-      GWEN_Buffer_AllocRoom(tbuf, spaceNeeded+1);
-      bufLen=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf)-1;
+      if (GWEN_Buffer_AllocRoom(tbuf, (uint32_t)(spaceNeeded+2))<0) {
+        GWEN_Buffer_free(tbuf);
+        va_end(args);
+        return EOF;
+      }
+      bufLen=(size_t)(GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf)-1);
       va_end(args);
       va_start(args, fmt);
-      //vsprintf(GWEN_Buffer_GetStart(tbuf), fmt, args);
-      spaceNeeded=vsnprintf(GWEN_Buffer_GetStart(tbuf), bufLen, fmt, args);
-      if (spaceNeeded>=bufLen) {
-        fprintf(stderr, "GWEN INTERNAL ERROR: Still not enough space (%lu >=%lu)? SNH!\n",
-                (long unsigned int) spaceNeeded, (long unsigned int) bufLen);
-        assert(spaceNeeded<bufLen);
+      vsnRv=vsnprintf(GWEN_Buffer_GetStart(tbuf), bufLen, fmt, args);
+      if (vsnRv<0 || (size_t)vsnRv>=bufLen) {
+        fprintf(stderr, "GWEN INTERNAL ERROR: Still not enough space (%d >=%lu)?\n",
+                vsnRv, (long unsigned int) bufLen);
+        GWEN_Buffer_free(tbuf);
+        va_end(args);
+        return EOF;
       }
+      spaceNeeded=(size_t)vsnRv;
     }
-    GWEN_Buffer_IncrementPos(tbuf, spaceNeeded);
+    GWEN_Buffer_IncrementPos(tbuf, (uint32_t)spaceNeeded);
     GWEN_Buffer_AdjustUsedBytes(tbuf);
 
-    outbuf=GWEN_Buffer_new(0, 2*spaceNeeded, 0, 1);
-    rv=GWEN_Gui_ConvertString(GWEN_Buffer_GetStart(tbuf), spaceNeeded,
+    outbuf=GWEN_Buffer_new(0, (uint32_t)(2*spaceNeeded+1), 0, 1);
+    rv=GWEN_Gui_ConvertString(GWEN_Buffer_GetStart(tbuf), (uint32_t)spaceNeeded,
                               outbuf, "UTF-8", gui->charSet);
     if (rv) {
       GWEN_Buffer_free(outbuf);
@@ -165,8 +179,8 @@ int GWEN_Gui_StdPrintf(const GWEN_GUI *gui, FILE *stream,
       GWEN_Buffer_free(tbuf);
 
     /* let's try to return the same value as fprintf() would */
-    if (fputs(GWEN_Buffer_GetStart(outbuf), stderr)!=EOF)
-      rv=spaceNeeded;
+    if (fputs(GWEN_Buffer_GetStart(outbuf), stream)!=EOF)
+      rv=(int)spaceNeeded;
     else
       rv=EOF;
 
@@ -212,20 +226,21 @@ void GWEN_Gui_GetRawText(GWEN_UNUSED const GWEN_GUI *gui, const char *text, GWEN
   size_t len;
   const char *p;
 
-  assert(text);
+  if (text==NULL || tbuf==NULL)
+    return;
   p=text;
   while ((p=strchr(p, '<'))) {
     const char *t;
 
     t=p;
     t++;
-    if (toupper(*t)=='H') {
+    if (toupper((unsigned char)*t)=='H') {
       t++;
-      if (toupper(*t)=='T') {
+      if (toupper((unsigned char)*t)=='T') {
         t++;
-        if (toupper(*t)=='M') {
+        if (toupper((unsigned char)*t)=='M') {
           t++;
-          if (toupper(*t)=='L') {
+          if (toupper((unsigned char)*t)=='L') {
             break;
           }
         }

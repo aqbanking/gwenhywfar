@@ -577,9 +577,10 @@ int GWEN_Directory_GetDirEntries(const char *folder, GWEN_STRINGLIST *sl,
 
 
 
-int GWEN_Directory_GetMatchingFilesRecursively(const char *folder,
-                                               GWEN_STRINGLIST *sl,
-                                               const char *mask)
+static int _getMatchingFilesRecursivelyDepth(const char *folder,
+                                             GWEN_STRINGLIST *sl,
+                                             const char *mask,
+                                             int depth)
 {
   GWEN_DIRECTORY *d;
   int rv;
@@ -587,6 +588,11 @@ int GWEN_Directory_GetMatchingFilesRecursively(const char *folder,
   GWEN_BUFFER *pbuf;
   uint32_t pos;
   GWEN_STRINGLIST *folderList;
+
+  if (depth>64) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Directory recursion depth exceeds maximum (64)");
+    return GWEN_ERROR_GENERIC;
+  }
 
   folderList=GWEN_StringList_new();
 
@@ -610,6 +616,21 @@ int GWEN_Directory_GetMatchingFilesRecursively(const char *folder,
       struct stat st;
 
       GWEN_Buffer_AppendString(pbuf, buffer);
+#ifndef OS_WIN32
+      if (lstat(GWEN_Buffer_GetStart(pbuf), &st)==0) {
+        if (S_ISLNK(st.st_mode)) {
+          /* skip symlinks to avoid cycles */
+        }
+        else if (S_ISDIR(st.st_mode))
+          /* add folders to the folder list */
+          GWEN_StringList_AppendString(folderList, GWEN_Buffer_GetStart(pbuf), 0, 0);
+        else {
+          if (mask==NULL || GWEN_Text_ComparePattern(buffer, mask, 0)!=-1)
+            /* don't check for duplicates here (i.e. last param =0) */
+            GWEN_StringList_AppendString(sl, GWEN_Buffer_GetStart(pbuf), 0, 0);
+        }
+      }
+#else
       if (stat(GWEN_Buffer_GetStart(pbuf), &st)==0) {
         if (S_ISDIR(st.st_mode))
           /* add folders to the folder list */
@@ -620,6 +641,7 @@ int GWEN_Directory_GetMatchingFilesRecursively(const char *folder,
             GWEN_StringList_AppendString(sl, GWEN_Buffer_GetStart(pbuf), 0, 0);
         }
       }
+#endif
       GWEN_Buffer_Crop(pbuf, 0, pos);
     }
   }
@@ -636,7 +658,7 @@ int GWEN_Directory_GetMatchingFilesRecursively(const char *folder,
 
       s=GWEN_StringListEntry_Data(se);
       if (s && *s)
-        GWEN_Directory_GetMatchingFilesRecursively(s, sl, mask);
+        _getMatchingFilesRecursivelyDepth(s, sl, mask, depth+1);
       se=GWEN_StringListEntry_Next(se);
     }
   }
@@ -644,6 +666,15 @@ int GWEN_Directory_GetMatchingFilesRecursively(const char *folder,
   GWEN_Buffer_free(pbuf);
 
   return 0;
+}
+
+
+
+int GWEN_Directory_GetMatchingFilesRecursively(const char *folder,
+                                               GWEN_STRINGLIST *sl,
+                                               const char *mask)
+{
+  return _getMatchingFilesRecursivelyDepth(folder, sl, mask, 0);
 }
 
 
@@ -658,6 +689,7 @@ int GWEN_Directory_GetAbsoluteFolderPath(const char *folder, GWEN_BUFFER *tbuf)
     DBG_ERROR(GWEN_LOGDOMAIN, "getcwd(): %s", strerror(errno));
     return GWEN_ERROR_IO;
   }
+  savedPwd[sizeof(savedPwd)-1]=0;
 
   if (chdir(folder)) {
     DBG_ERROR(GWEN_LOGDOMAIN, "chdir(%s): %s", folder, strerror(errno));
@@ -667,13 +699,16 @@ int GWEN_Directory_GetAbsoluteFolderPath(const char *folder, GWEN_BUFFER *tbuf)
   /* get new current working dir */
   if (getcwd(dataPwd, sizeof(dataPwd)-1)==NULL) {
     DBG_ERROR(GWEN_LOGDOMAIN, "getcwd(): %s", strerror(errno));
+    if (chdir(savedPwd)) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "chdir(%s): %s", savedPwd, strerror(errno));
+    }
     return GWEN_ERROR_IO;
   }
   dataPwd[sizeof(dataPwd)-1]=0;
 
   /* change back to previous pwd */
   if (chdir(savedPwd)) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "chdir(%s): %s", folder, strerror(errno));
+    DBG_ERROR(GWEN_LOGDOMAIN, "chdir(%s): %s", savedPwd, strerror(errno));
     return GWEN_ERROR_IO;
   }
 

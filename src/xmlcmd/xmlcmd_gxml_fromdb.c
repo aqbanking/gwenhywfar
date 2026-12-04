@@ -423,13 +423,12 @@ int _xmlCreateAndEnterElement(GWEN_XMLCOMMANDER *cmd, GWEN_XMLNODE *xmlNode)
   GWEN_XmlCommanderGwenXml_EnterDocNode(cmd, n);
 
   rv=GWEN_XmlCommander_HandleChildren(cmd, xmlNode);
+  /* leave given document node, re-select previously active one, thus restoring status from the beginning */
+  GWEN_XmlCommanderGwenXml_LeaveDocNode(cmd);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     return rv;
   }
-
-  /* leave given document node, re-select previously active one, thus restoring status from the beginning */
-  GWEN_XmlCommanderGwenXml_LeaveDocNode(cmd);
   return 0;
 }
 
@@ -510,7 +509,8 @@ int _setCharValueByPath(GWEN_XMLNODE *xmlNode, const char *path, const char *val
 
     idx=s-path;
     cpyOfPath=strdup(path);
-    assert(cpyOfPath);
+    if (cpyOfPath==NULL)
+      return GWEN_ERROR_MEMORY_FULL;
     cpyOfPath[idx]=0;
     property=cpyOfPath+idx+1;
 

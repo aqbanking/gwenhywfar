@@ -519,7 +519,7 @@ int GWEN_XMLNode_WriteToStream(const GWEN_XMLNODE *n,
           return err;
         }
       }
-      if (strcmp(GWEN_XMLNode_GetData(nn), "?xml")==0) {
+      if (GWEN_XMLNode_GetData(nn) && strcmp(GWEN_XMLNode_GetData(nn), "?xml")==0) {
         const char *encoding;
 
         encoding=GWEN_XMLNode_GetProperty(nn, "encoding", NULL);
@@ -551,8 +551,10 @@ int GWEN_XMLNode_WriteToStream(const GWEN_XMLNODE *n,
     const GWEN_XMLNODE *next;
 
     if (GWEN_XMLNode__WriteToStream(nn, fb, flags,
-                                    GWEN_XmlCtx_GetEncoding(ctx), 0))
+                                    GWEN_XmlCtx_GetEncoding(ctx), 0)) {
+      GWEN_FastBuffer_free(fb);
       return -1;
+    }
     next=GWEN_XMLNode_Next(nn);
     if (next) {
       int err;

@@ -347,6 +347,10 @@ int GWEN_SyncIo_WriteForced(GWEN_SYNCIO *sio,
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
         return rv;
       }
+      else if (rv==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Write returned 0 bytes with %u bytes remaining", (unsigned int)todo);
+        return GWEN_ERROR_IO;
+      }
       todo-=rv;
       buffer+=rv;
     }
@@ -541,16 +545,43 @@ int GWEN_SyncIo_Helper_ReadFile(const char *fName, GWEN_BUFFER *dbuf)
 
   fileSize=GWEN_SyncIo_File_Seek(sio, 0, GWEN_SyncIo_File_Whence_End);
   GWEN_SyncIo_File_Seek(sio, 0, GWEN_SyncIo_File_Whence_Set);
-  if (fileSize>GWEN_Buffer_GetMaxUnsegmentedWrite(dbuf))
-    GWEN_Buffer_AllocRoom(dbuf, (uint32_t) fileSize);
+  if (fileSize>0) {
+    if ((uint64_t)fileSize>(uint64_t)((uint32_t)-1)) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "File too large to read into buffer");
+      GWEN_SyncIo_Disconnect(sio);
+      GWEN_SyncIo_free(sio);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
+    if ((uint64_t)fileSize>(uint64_t)GWEN_Buffer_GetMaxUnsegmentedWrite(dbuf)) {
+      rv=GWEN_Buffer_AllocRoom(dbuf, (uint32_t) fileSize);
+      if (rv<0) {
+        DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+        GWEN_SyncIo_Disconnect(sio);
+        GWEN_SyncIo_free(sio);
+        return rv;
+      }
+    }
+  }
 
   /* read file */
   while (1) {
     uint32_t l;
     uint8_t *p;
 
-    GWEN_Buffer_AllocRoom(dbuf, 4096);
+    rv=GWEN_Buffer_AllocRoom(dbuf, 4096);
+    if (rv<0) {
+      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      GWEN_SyncIo_Disconnect(sio);
+      GWEN_SyncIo_free(sio);
+      return rv;
+    }
     l=GWEN_Buffer_GetMaxUnsegmentedWrite(dbuf);
+    if (l==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "No space left in buffer");
+      GWEN_SyncIo_Disconnect(sio);
+      GWEN_SyncIo_free(sio);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
     p=(uint8_t *) GWEN_Buffer_GetPosPointer(dbuf);
 
     do {

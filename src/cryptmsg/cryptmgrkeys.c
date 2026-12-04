@@ -29,6 +29,19 @@
 GWEN_INHERIT(GWEN_CRYPTMGR, GWEN_CRYPTMGR_KEYS);
 
 
+static void _cryptMgrKeysWipeBuf(GWEN_BUFFER *buf)
+{
+  if (buf) {
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+    if (used) {
+      volatile unsigned char *p=(volatile unsigned char *)GWEN_Buffer_GetStart(buf);
+      while (used--)
+        *p++=0;
+    }
+  }
+}
+
+
 
 GWEN_CRYPTMGR *GWEN_CryptMgrKeys_new(const char *localName,
                                      GWEN_CRYPT_KEY *localKey,
@@ -134,6 +147,10 @@ GWEN_CryptMgrKeys_SignData(GWEN_CRYPTMGR *cm,
   }
 
   ksize=GWEN_Crypt_Key_GetKeySize(xcm->localKey);
+  if (ksize<=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid local key size (%d)", ksize);
+    return GWEN_ERROR_INVALID;
+  }
 
   /* hash pData */
   md=GWEN_MDigest_Rmd160_new();
@@ -162,10 +179,22 @@ GWEN_CryptMgrKeys_SignData(GWEN_CRYPTMGR *cm,
                           (const char *)GWEN_MDigest_GetDigestPtr(md),
                           GWEN_MDigest_GetDigestSize(md));
   GWEN_MDigest_free(md);
-  GWEN_Padd_PaddWithIso9796_2(tbuf, ksize);
+  rv=GWEN_Padd_PaddWithIso9796_2(tbuf, ksize);
+  if (rv<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _cryptMgrKeysWipeBuf(tbuf);
+    GWEN_Buffer_free(tbuf);
+    return rv;
+  }
 
   /* sign */
-  GWEN_Buffer_AllocRoom(dbuf, ksize);
+  rv=GWEN_Buffer_AllocRoom(dbuf, (uint32_t)ksize);
+  if (rv<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _cryptMgrKeysWipeBuf(tbuf);
+    GWEN_Buffer_free(tbuf);
+    return rv;
+  }
   signatureLen=GWEN_Buffer_GetMaxUnsegmentedWrite(dbuf);
   rv=GWEN_Crypt_Key_Sign(xcm->localKey,
                          (uint8_t *)GWEN_Buffer_GetStart(tbuf),
@@ -304,24 +333,36 @@ GWEN_CryptMgrKeys_EncryptKey(GWEN_CRYPTMGR *cm,
   }
 
   ksize=GWEN_Crypt_Key_GetKeySize(xcm->peerKey);
+  if (ksize<=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid peer key size (%d)", ksize);
+    return GWEN_ERROR_INVALID;
+  }
 
   /* padd key data */
-  tbuf=GWEN_Buffer_new(0, ksize, 0, 1);
+  tbuf=GWEN_Buffer_new(0, (uint32_t)ksize, 0, 1);
   GWEN_Buffer_AppendBytes(tbuf, (const char *) pData, lData);
   rv=GWEN_Padd_PaddWithIso9796_2(tbuf, ksize);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _cryptMgrKeysWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
 
-  GWEN_Buffer_AllocRoom(dbuf, ksize);
+  rv=GWEN_Buffer_AllocRoom(dbuf, (uint32_t)ksize);
+  if (rv<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _cryptMgrKeysWipeBuf(tbuf);
+    GWEN_Buffer_free(tbuf);
+    return rv;
+  }
   l=GWEN_Buffer_GetMaxUnsegmentedWrite(dbuf);
   rv=GWEN_Crypt_Key_Encipher(xcm->peerKey,
                              (const uint8_t *)GWEN_Buffer_GetStart(tbuf),
                              GWEN_Buffer_GetUsedBytes(tbuf),
                              (uint8_t *)GWEN_Buffer_GetPosPointer(dbuf),
                              &l);
+  _cryptMgrKeysWipeBuf(tbuf);
   GWEN_Buffer_free(tbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
@@ -357,8 +398,12 @@ GWEN_CryptMgrKeys_DecryptKey(GWEN_CRYPTMGR *cm,
   }
 
   ksize=GWEN_Crypt_Key_GetKeySize(xcm->localKey);
+  if (ksize<=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid local key size (%d)", ksize);
+    return GWEN_ERROR_INVALID;
+  }
 
-  tbuf=GWEN_Buffer_new(0, ksize, 0, 1);
+  tbuf=GWEN_Buffer_new(0, (uint32_t)ksize, 0, 1);
   l=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf);
   rv=GWEN_Crypt_Key_Decipher(xcm->localKey,
                              pData, lData,
@@ -366,6 +411,7 @@ GWEN_CryptMgrKeys_DecryptKey(GWEN_CRYPTMGR *cm,
                              &l);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _cryptMgrKeysWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
@@ -376,11 +422,13 @@ GWEN_CryptMgrKeys_DecryptKey(GWEN_CRYPTMGR *cm,
   rv=GWEN_Padd_UnpaddWithIso9796_2(tbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _cryptMgrKeysWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
 
   GWEN_Buffer_AppendBuffer(dbuf, tbuf);
+  _cryptMgrKeysWipeBuf(tbuf);
   GWEN_Buffer_free(tbuf);
 
   return 0;

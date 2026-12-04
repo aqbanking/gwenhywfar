@@ -48,6 +48,30 @@ static void _setLibLoader(GWEN_PLUGIN *p, GWEN_LIBLOADER *ll);
 static GWEN_PLUGIN *_findPluginInListByName(GWEN_PLUGIN_MANAGER *pm, const char *s);
 static GWEN_PLUGIN *_createPluginFromLibloader(GWEN_PLUGIN_MANAGER *pm, GWEN_LIBLOADER *libLoader, const char *modname);
 static GWEN_LIBLOADER *_searchAndLoadModule(GWEN_PLUGIN_MANAGER *pm, const char *modname);
+static int _isSafePluginName(const char *s);
+
+
+static int _isSafePluginName(const char *s)
+{
+  const unsigned char *p;
+
+  if (s==NULL || *s==0 || *s=='.')
+    return 0;
+
+  p=(const unsigned char *)s;
+  while (*p) {
+    if (!((*p>='A' && *p<='Z') ||
+          (*p>='a' && *p<='z') ||
+          (*p>='0' && *p<='9') ||
+          *p=='_' || *p=='-' || *p=='.'))
+      return 0;
+    if (*p=='.' && p[1]=='.')
+      return 0;
+    p++;
+  }
+
+  return 1;
+}
 static GWEN_PLUGIN_DESCRIPTION_LIST2 *_getPluginDescrsFromPluginList(GWEN_PLUGIN_MANAGER *pm);
 static GWEN_PLUGIN_DESCRIPTION_LIST2 *_loadPluginDescrs(GWEN_PLUGIN_MANAGER *pm);
 static GWEN_PLUGIN_DESCRIPTION_LIST2 *_combinedPluginDescrList(const GWEN_PLUGIN_DESCRIPTION_LIST2 *pdlLoaded,
@@ -342,6 +366,11 @@ GWEN_PLUGIN *GWEN_PluginManager_LoadPlugin(GWEN_PLUGIN_MANAGER *pm, const char *
   GWEN_LIBLOADER *libLoader;
   GWEN_PLUGIN *plugin;
 
+  if (!_isSafePluginName(modname)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid plugin name");
+    return NULL;
+  }
+
   libLoader=_searchAndLoadModule(pm, modname);
   if (libLoader==NULL) {
     DBG_INFO(GWEN_LOGDOMAIN, "No suitable module found for %s/%s", pm->name, modname);
@@ -371,6 +400,10 @@ GWEN_LIBLOADER *_searchAndLoadModule(GWEN_PLUGIN_MANAGER *pm, const char *modnam
   GWEN_STRINGLISTENTRY *se;
 
   assert(pm);
+  if (!_isSafePluginName(modname)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid plugin name");
+    return NULL;
+  }
   libLoader=GWEN_LibLoader_new();
   pathList=GWEN_PathManager_GetPaths(pm->destLib, pm->name);
   if (pathList==NULL) {
@@ -381,7 +414,7 @@ GWEN_LIBLOADER *_searchAndLoadModule(GWEN_PLUGIN_MANAGER *pm, const char *modnam
   nbuf=GWEN_Buffer_new(0, 128, 0, 1);
   s=modname;
   while (*s)
-    GWEN_Buffer_AppendByte(nbuf, tolower(*(s++)));
+    GWEN_Buffer_AppendByte(nbuf, (char)tolower((unsigned char)(*(s++))));
   se=GWEN_StringList_FirstEntry(pathList);
 
   while (se) {
@@ -424,11 +457,11 @@ GWEN_PLUGIN *_createPluginFromLibloader(GWEN_PLUGIN_MANAGER *pm, GWEN_LIBLOADER 
   nbuf=GWEN_Buffer_new(0, 128, 0, 1);
   s=pm->name;
   while (*s)
-    GWEN_Buffer_AppendByte(nbuf, tolower(*(s++)));
+    GWEN_Buffer_AppendByte(nbuf, (char)tolower((unsigned char)(*(s++))));
   GWEN_Buffer_AppendByte(nbuf, '_');
   s=modname;
   while (*s)
-    GWEN_Buffer_AppendByte(nbuf, tolower(*(s++)));
+    GWEN_Buffer_AppendByte(nbuf, (char)tolower((unsigned char)(*(s++))));
   GWEN_Buffer_AppendString(nbuf, "_factory");
 
   /* resolve name of factory function */
@@ -483,11 +516,11 @@ GWEN_PLUGIN *GWEN_PluginManager_LoadPluginFile(GWEN_PLUGIN_MANAGER *pm, const ch
   nbuf=GWEN_Buffer_new(0, 128, 0, 1);
   s=pm->name;
   while (*s)
-    GWEN_Buffer_AppendByte(nbuf, tolower(*(s++)));
+    GWEN_Buffer_AppendByte(nbuf, (char)tolower((unsigned char)(*(s++))));
   GWEN_Buffer_AppendByte(nbuf, '_');
   s=modname;
   while (*s)
-    GWEN_Buffer_AppendByte(nbuf, tolower(*(s++)));
+    GWEN_Buffer_AppendByte(nbuf, (char)tolower((unsigned char)(*(s++))));
   GWEN_Buffer_AppendString(nbuf, "_factory");
 
   /* resolve name of factory function */

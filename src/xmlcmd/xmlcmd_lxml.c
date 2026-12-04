@@ -230,8 +230,7 @@ void GWEN_XmlCommanderLibXml_EnterDocNode(GWEN_XMLCOMMANDER *cmd, xmlNodePtr xNo
     xcmd->currentDocNode=xNode;
   }
   else {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Stack full, SNH!");
-    abort();
+    DBG_ERROR(GWEN_LOGDOMAIN, "Stack full, refusing to enter node");
   }
 }
 
@@ -248,11 +247,11 @@ void GWEN_XmlCommanderLibXml_LeaveDocNode(GWEN_XMLCOMMANDER *cmd)
 
   if (xcmd->currentStackPos>0) {
     xNode=xcmd->xmlNodeStack[xcmd->currentStackPos-1];
+    xcmd->currentStackPos--;
     if (xNode==NULL) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Nothing on stack");
-      assert(xNode);
+      return;
     }
-    xcmd->currentStackPos--;
     xcmd->currentDocNode=xNode;
   }
 }
@@ -272,6 +271,8 @@ xmlNodePtr GWEN_XmlCommanderLibXml_FindFirstElement(xmlNodePtr parent, const cha
 {
   xmlNodePtr n;
 
+  if (parent==NULL || elemName==NULL)
+    return NULL;
   n=parent->children;
   while (n) {
     if (n->type==XML_ELEMENT_NODE) {
@@ -291,7 +292,8 @@ xmlNodePtr GWEN_XmlCommanderLibXml_FindNextElement(xmlNodePtr elem, const char *
 {
   xmlNodePtr n;
 
-  assert(elem);
+  if (elem==NULL || elemName==NULL)
+    return NULL;
   n=elem->next;
   while (n) {
     if (n->type==XML_ELEMENT_NODE) {
@@ -387,23 +389,27 @@ const char *GWEN_XmlCommanderLibXml_GetXmlCharValueByPath(xmlNodePtr elem, const
     n=GWEN_XmlCommanderLibXml_GetXmlNode(elem, tsLevel1->string1, GWEN_PATH_FLAGS_PATHMUSTEXIST);
     if (n) {
       GWEN_XMLCMD_LXML_TWOSTRINGS *tsLevel2;
-      const char *result=NULL;
+      xmlAttrPtr attr=NULL;
 
       tsLevel2=_twoStrings_fromString(tsLevel1->string2, ':');
-      if (tsLevel2->string2) {
-        /* really two strings, so string1 is namespace, string2 is property name */
-        result=(const char*) xmlGetNsProp(n, BAD_CAST tsLevel2->string2, BAD_CAST tsLevel2->string1);
-      }
-      else {
-        /* only one string, so no namespace given */
-        result=(const char*) xmlGetNoNsProp(n, BAD_CAST tsLevel2->string1);
-      }
-      if (result) {
+      if (tsLevel2) {
+        if (tsLevel2->string2) {
+          /* really two strings, so string1 is namespace, string2 is property name */
+          attr=xmlHasNsProp(n, BAD_CAST tsLevel2->string2, BAD_CAST tsLevel2->string1);
+        }
+        else {
+          /* only one string, so no namespace given */
+          attr=xmlHasNsProp(n, BAD_CAST tsLevel2->string1, NULL);
+        }
+        if (attr && attr->children && attr->children->type==XML_TEXT_NODE && attr->children->content) {
+          const char *result=(const char *)attr->children->content;
+
+          _twoStrings_free(tsLevel2);
+          _twoStrings_free(tsLevel1);
+          return result;
+        } /* else fall-through */
         _twoStrings_free(tsLevel2);
-        _twoStrings_free(tsLevel1);
-        return result;
-      } /* else fall-through */
-      _twoStrings_free(tsLevel2);
+      }
     } /* else fall-through */
   }
   else {

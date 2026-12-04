@@ -33,6 +33,19 @@
 GWEN_INHERIT_FUNCTIONS(GWEN_CRYPTMGR)
 
 
+static void _cryptMgrWipeBuf(GWEN_BUFFER *buf)
+{
+  if (buf) {
+    uint32_t used=GWEN_Buffer_GetUsedBytes(buf);
+    if (used) {
+      volatile unsigned char *p=(volatile unsigned char *)GWEN_Buffer_GetStart(buf);
+      while (used--)
+        *p++=0;
+    }
+  }
+}
+
+
 
 GWEN_CRYPTMGR *GWEN_CryptMgr_new(void)
 {
@@ -369,6 +382,10 @@ int GWEN_CryptMgr_Sign(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData, 
 
   /* write complete size */
   l=GWEN_Buffer_GetPos(dbuf)-pos-2;
+  if (l>0xffffU) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Signed object exceeds 16-bit TLV size (%u)", (unsigned int)l);
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
   p=(uint8_t *)GWEN_Buffer_GetStart(dbuf)+pos;
   *(p++)=l & 0xff;
   *p=(l>>8) & 0xff;
@@ -390,6 +407,10 @@ int GWEN_CryptMgr_Encrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
   GWEN_CRYPT_KEY *mkey;
 
   assert(cm);
+  if (lData>((uint32_t)-1)-256U) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Input data too large (%u)", (unsigned int)lData);
+    return GWEN_ERROR_INVALID;
+  }
 
   /* generate a message key */
   mkey=GWEN_Crypt_KeyBlowFish_Generate(GWEN_Crypt_CryptMode_Cbc, 256/8, 2);
@@ -403,15 +424,15 @@ int GWEN_CryptMgr_Encrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
   GWEN_Buffer_AppendByte(dbuf, 0);
   GWEN_Buffer_AppendByte(dbuf, 0);
 
-  /* prepare signature head */
+  /* prepare crypt head */
   ch=GWEN_CryptHead_new();
   GWEN_CryptHead_SetKeyName(ch, cm->peerKeyName);
   GWEN_CryptHead_SetKeyNumber(ch, cm->peerKeyNumber);
   GWEN_CryptHead_SetKeyVersion(ch, cm->peerKeyVersion);
-  GWEN_CryptHead_SetCryptProfile(ch, cm->signatureProfile);
+  GWEN_CryptHead_SetCryptProfile(ch, cm->cryptProfile);
 
   /* encrypt key */
-  cryptbuf=GWEN_Buffer_new(0, lData+256, 0, 1);
+  cryptbuf=GWEN_Buffer_new(0, 256, 0, 1);
   rv=GWEN_CryptMgr_EncryptKey(cm,
                               GWEN_Crypt_KeyBlowFish_GetKeyDataPtr(mkey),
                               GWEN_Crypt_KeyBlowFish_GetKeyDataLen(mkey),
@@ -440,7 +461,14 @@ int GWEN_CryptMgr_Encrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
   /* padd plain text data */
   tbuf=GWEN_Buffer_new(0, lData+256, 0, 1);
   GWEN_Buffer_AppendBytes(tbuf, (const char *)pData, lData);
-  GWEN_Padd_PaddWithAnsiX9_23(tbuf);
+  rv=GWEN_Padd_PaddWithAnsiX9_23(tbuf);
+  if (rv<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _cryptMgrWipeBuf(tbuf);
+    GWEN_Buffer_free(tbuf);
+    GWEN_Crypt_Key_free(mkey);
+    return rv;
+  }
 
   /* encrypt with message key */
   cryptbuf=GWEN_Buffer_new(0, lData+256, 0, 1);
@@ -450,6 +478,7 @@ int GWEN_CryptMgr_Encrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
                              GWEN_Buffer_GetUsedBytes(tbuf),
                              (uint8_t *)GWEN_Buffer_GetStart(cryptbuf),
                              &l);
+  _cryptMgrWipeBuf(tbuf);
   GWEN_Buffer_free(tbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
@@ -470,6 +499,10 @@ int GWEN_CryptMgr_Encrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
 
   /* write complete size */
   l=GWEN_Buffer_GetPos(dbuf)-pos-2;
+  if (l>0xffffU) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Encrypted object exceeds 16-bit TLV size (%u)", (unsigned int)l);
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
   p=(uint8_t *)GWEN_Buffer_GetStart(dbuf)+pos;
   *(p++)=l & 0xff;
   *p=(l>>8) & 0xff;
@@ -488,6 +521,7 @@ int GWEN_CryptMgr_Verify(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
   GWEN_SIGTAIL *st=NULL;
   const uint8_t *pSignedData=NULL;
   uint32_t lSignedData=0;
+  GWEN_BUFFER *payloadBuf=NULL;
   int rv;
 
   assert(cm);
@@ -538,11 +572,12 @@ int GWEN_CryptMgr_Verify(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
     subtag=GWEN_Tag16_fromBuffer2(p, l, 0);
     if (subtag) {
       if (GWEN_Tag16_GetTagType(subtag)==GWEN_CRYPTMGR_TLV_SIGDATA) {
-        GWEN_Buffer_AppendBytes(dbuf,
-                                GWEN_Tag16_GetTagData(subtag),
-                                GWEN_Tag16_GetTagLength(subtag));
-        if ((pSignedData+lSignedData)==p) {
+        if (pSignedData && (pSignedData+lSignedData)==p) {
           lSignedData+=GWEN_Tag16_GetTagSize(subtag);
+          payloadBuf=GWEN_Buffer_new(0, GWEN_Tag16_GetTagLength(subtag)+1, 0, 1);
+          GWEN_Buffer_AppendBytes(payloadBuf,
+                                  GWEN_Tag16_GetTagData(subtag),
+                                  GWEN_Tag16_GetTagLength(subtag));
         }
         else {
           DBG_ERROR(GWEN_LOGDOMAIN, "data TLV must follow sighead TLV");
@@ -575,8 +610,9 @@ int GWEN_CryptMgr_Verify(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
   }
 
   /* check for all needed components */
-  if (!(sh && st && pSignedData && lSignedData)) {
+  if (!(sh && st && pSignedData && lSignedData && payloadBuf)) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Signed object is not complete");
+    GWEN_Buffer_free(payloadBuf);
     GWEN_SigTail_free(st);
     GWEN_SigHead_free(sh);
     GWEN_Tag16_free(tag);
@@ -585,6 +621,7 @@ int GWEN_CryptMgr_Verify(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
 
   if (GWEN_SigHead_GetSignatureNumber(sh)!=GWEN_SigTail_GetSignatureNumber(st)) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Sighead doesn't match sigtail");
+    GWEN_Buffer_free(payloadBuf);
     GWEN_SigTail_free(st);
     GWEN_SigHead_free(sh);
     GWEN_Tag16_free(tag);
@@ -607,6 +644,7 @@ int GWEN_CryptMgr_Verify(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
           (cm->peerKeyNumber==GWEN_SigHead_GetKeyNumber(sh)) &&
           (cm->peerKeyVersion==GWEN_SigHead_GetKeyVersion(sh)))) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected peer key information in signature");
+      GWEN_Buffer_free(payloadBuf);
       GWEN_SigTail_free(st);
       GWEN_SigHead_free(sh);
       GWEN_Tag16_free(tag);
@@ -615,7 +653,7 @@ int GWEN_CryptMgr_Verify(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
     }
   }
 
-  /* verify signature */
+  /* verify signature before exposing signed payload to caller */
   rv=GWEN_CryptMgr_VerifyData(cm,
                               pSignedData, lSignedData,
                               GWEN_SigTail_GetSignaturePtr(st),
@@ -626,9 +664,12 @@ int GWEN_CryptMgr_Verify(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
 
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_free(payloadBuf);
     return rv;
   }
 
+  GWEN_Buffer_AppendBuffer(dbuf, payloadBuf);
+  GWEN_Buffer_free(payloadBuf);
   return 0;
 }
 
@@ -733,6 +774,7 @@ int GWEN_CryptMgr_Decrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
   GWEN_CryptHead_free(ch);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _cryptMgrWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     GWEN_Tag16_free(tag);
     return rv;
@@ -743,6 +785,7 @@ int GWEN_CryptMgr_Decrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
                                        256/8,
                                        (const uint8_t *) GWEN_Buffer_GetStart(tbuf),
                                        GWEN_Buffer_GetUsedBytes(tbuf));
+  _cryptMgrWipeBuf(tbuf);
   GWEN_Buffer_free(tbuf);
   if (mkey==NULL) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Unable to create BLOWFISH key from received data");
@@ -750,6 +793,12 @@ int GWEN_CryptMgr_Decrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
     return GWEN_ERROR_BAD_DATA;
   }
 
+  if (lEncryptedData>((uint32_t)-1)-256U) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Encrypted data too large (%u)", (unsigned int)lEncryptedData);
+    GWEN_Crypt_Key_free(mkey);
+    GWEN_Tag16_free(tag);
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   /* decrypt data with message key */
   tbuf=GWEN_Buffer_new(0, lEncryptedData+256, 0, 1);
@@ -760,6 +809,7 @@ int GWEN_CryptMgr_Decrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
                              &l);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _cryptMgrWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     GWEN_Crypt_Key_free(mkey);
     GWEN_Tag16_free(tag);
@@ -772,6 +822,7 @@ int GWEN_CryptMgr_Decrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
   rv=GWEN_Padd_UnpaddWithAnsiX9_23(tbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    _cryptMgrWipeBuf(tbuf);
     GWEN_Buffer_free(tbuf);
     GWEN_Crypt_Key_free(mkey);
     GWEN_Tag16_free(tag);
@@ -781,6 +832,7 @@ int GWEN_CryptMgr_Decrypt(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lDat
   /* store data */
   GWEN_Buffer_AppendBuffer(dbuf, tbuf);
 
+  _cryptMgrWipeBuf(tbuf);
   GWEN_Buffer_free(tbuf);
   GWEN_Crypt_Key_free(mkey);
   GWEN_Tag16_free(tag);

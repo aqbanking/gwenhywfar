@@ -352,6 +352,11 @@ char *GWEN_Text_Escape(const char *src,
 {
   unsigned int size;
 
+  if (!src || !buffer || maxsize==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid buffer or zero maxsize");
+    return 0;
+  }
+
   size=0;
   while (*src) {
     unsigned char x;
@@ -363,7 +368,7 @@ char *GWEN_Text_Escape(const char *src,
           (x>='0' && x<='9'))) {
       unsigned char c;
 
-      if ((maxsize-1)<size+3) {
+      if ((maxsize-1)-size<3) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small");
         return 0;
       }
@@ -403,6 +408,11 @@ char *GWEN_Text_EscapeTolerant(const char *src,
 {
   unsigned int size;
 
+  if (!src || !buffer || maxsize==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid buffer or zero maxsize");
+    return 0;
+  }
+
   size=0;
   while (*src) {
     unsigned char x;
@@ -421,7 +431,7 @@ char *GWEN_Text_EscapeTolerant(const char *src,
         )) {
       unsigned char c;
 
-      if ((maxsize-1)<size+3) {
+      if ((maxsize-1)-size<3) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small");
         return 0;
       }
@@ -462,6 +472,11 @@ char *GWEN_Text_UnescapeN(const char *src,
 {
   unsigned int size;
 
+  if (!src || !buffer || maxsize==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid buffer or zero maxsize");
+    return 0;
+  }
+
   size=0;
 
   while (*src && srclen>0) {
@@ -490,20 +505,20 @@ char *GWEN_Text_UnescapeN(const char *src,
         }
         /* skip '%' */
         src++;
-        if (!(*src) || !isxdigit((int)*src)) {
+        if (!(*src) || !isxdigit((unsigned char)*src)) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete escape sequence (no digits)");
           return 0;
         }
         /* read first digit */
-        d1=(unsigned char)(toupper(*src));
+        d1=(unsigned char)(toupper((unsigned char)*src));
 
         /* get second digit */
         src++;
-        if (!(*src) || !isxdigit((int)*src)) {
+        if (!(*src) || !isxdigit((unsigned char)*src)) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete escape sequence (only 1 digit)");
           return 0;
         }
-        d2=(unsigned char)(toupper(*src));
+        d2=(unsigned char)(toupper((unsigned char)*src));
         /* compute character */
         d1-='0';
         if (d1>9)
@@ -558,6 +573,11 @@ char *GWEN_Text_UnescapeTolerantN(const char *src,
 {
   unsigned int size;
 
+  if (!src || !buffer || maxsize==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid buffer or zero maxsize");
+    return 0;
+  }
+
   size=0;
 
   while (*src && srclen>0) {
@@ -593,20 +613,20 @@ char *GWEN_Text_UnescapeTolerantN(const char *src,
         }
         /* skip '%' */
         src++;
-        if (!(*src) || !isxdigit((int)*src)) {
+        if (!(*src) || !isxdigit((unsigned char)*src)) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete escape sequence (no digits)");
           return 0;
         }
         /* read first digit */
-        d1=(unsigned char)(toupper(*src));
+        d1=(unsigned char)(toupper((unsigned char)*src));
 
         /* get second digit */
         src++;
-        if (!(*src) || !isxdigit((int)*src)) {
+        if (!(*src) || !isxdigit((unsigned char)*src)) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete escape sequence (only 1 digit)");
           return 0;
         }
-        d2=(unsigned char)(toupper(*src));
+        d2=(unsigned char)(toupper((unsigned char)*src));
         /* compute character */
         d1-='0';
         if (d1>9)
@@ -700,7 +720,10 @@ char *GWEN_Text_ToHexGrouped(const char *src,
   unsigned int size;
   unsigned int j;
 
-  j=0;
+  if ((!src && l>0) || !buffer || maxsize==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid buffer or zero maxsize");
+    return 0;
+  }
 
   pos=0;
   size=0;
@@ -727,7 +750,7 @@ char *GWEN_Text_ToHexGrouped(const char *src,
       }
       buffer[size++]=c;
       j++;
-      if (j==groupsize) {
+      if (groupsize>0 && j==groupsize) {
         if (size+1>=maxsize) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small");
           return 0;
@@ -748,14 +771,14 @@ char *GWEN_Text_ToHexGrouped(const char *src,
     if (c>9)
       c+=7;
     c+='0';
-    if (size+1>=maxsize) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small");
-      return 0;
-    }
     if (!skipThis) {
+      if (size+1>=maxsize) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small");
+        return 0;
+      }
       buffer[size++]=c;
       j++;
-      if (j==groupsize) {
+      if (groupsize>0 && j==groupsize) {
         if (pos+1<l) {
           if (size+1>=maxsize) {
             DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small");
@@ -851,24 +874,29 @@ int GWEN_Text_FromHex(const char *src, char *buffer, unsigned maxsize)
 {
   unsigned int size = 0;
 
+  if (!src || !buffer) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid buffer");
+    return -1;
+  }
+
   while (*src) {
     unsigned char d1, d2;
     unsigned char c;
 
     /* read first digit */
-    if (!isxdigit((int)*src)) {
+    if (!isxdigit((unsigned char)*src)) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Bad char in hex string");
       return -1;
     }
-    d1=(unsigned char)(toupper(*src));
+    d1=(unsigned char)(toupper((unsigned char)*src));
 
     /* get second digit */
     src++;
-    if (!(*src) || !isxdigit((int)*src)) {
+    if (!(*src) || !isxdigit((unsigned char)*src)) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete hex byte (only 1 digit)");
       return -1;
     }
-    d2=(unsigned char)(toupper(*src));
+    d2=(unsigned char)(toupper((unsigned char)*src));
     src++;
 
     /* compute character */
@@ -901,23 +929,23 @@ int GWEN_Text_FromHexBuffer(const char *src, GWEN_BUFFER *buf)
     unsigned char c;
 
     /* read first digit */
-    if (isspace((int)*src)) {
+    if (isspace((unsigned char)*src)) {
       src++;
     }
     else {
-      if (!isxdigit((int)*src)) {
+      if (!isxdigit((unsigned char)*src)) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Bad char in hex string");
         return -1;
       }
-      d1=(unsigned char)(toupper(*src));
+      d1=(unsigned char)(toupper((unsigned char)*src));
 
       /* get second digit */
       src++;
-      if (!(*src) || !isxdigit((int)*src)) {
+      if (!(*src) || !isxdigit((unsigned char)*src)) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete hex byte (only 1 digit)");
         return -1;
       }
-      d2=(unsigned char)(toupper(*src));
+      d2=(unsigned char)(toupper((unsigned char)*src));
       src++;
 
       /* compute character */
@@ -956,7 +984,7 @@ int GWEN_Text_FromBcdBuffer(const char *src, GWEN_BUFFER *buf)
     }
     else {
       /* read first digit */
-      if (!isdigit((int)*src)) {
+      if (!isdigit((unsigned char)*src)) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Bad char in bcd string");
         return -1;
       }
@@ -964,7 +992,7 @@ int GWEN_Text_FromBcdBuffer(const char *src, GWEN_BUFFER *buf)
       src++;
     }
     /* get second digit */
-    if (!(*src) || !isxdigit((int)*src)) {
+    if (!(*src) || !isxdigit((unsigned char)*src)) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete BCD byte (only 1 digit)");
       return -1;
     }
@@ -1082,8 +1110,13 @@ int GWEN_Text_Compare(const char *s1, const char *s2, int ign)
 
 const char *GWEN_Text_StrCaseStr(const char *haystack, const char *needle)
 {
+  if (!haystack || !needle)
+    return NULL;
+  if (!*needle)
+    return haystack;
+
   while (*haystack) {
-    while (*haystack && tolower(*haystack)!=tolower(*needle))
+    while (*haystack && tolower((unsigned char)*haystack)!=tolower((unsigned char)*needle))
       haystack++;
     if (*haystack) {
       const char *t;
@@ -1094,7 +1127,7 @@ const char *GWEN_Text_StrCaseStr(const char *haystack, const char *needle)
       s=needle;
       t++;
       s++;
-      while (*t && *s && (tolower(*t)==tolower(*s))) {
+      while (*t && *s && (tolower((unsigned char)*t)==tolower((unsigned char)*s))) {
         t++;
         s++;
       }
@@ -1634,7 +1667,7 @@ void GWEN_Text_CondenseBuffer(GWEN_BUFFER *buf)
 
   for (i=0; i<size; i++) {
     /* remember next loop whether this char was a blank */
-    if (isspace((int)*p)) {
+    if (isspace((unsigned char)*p)) {
       if (!lastWasBlank) {
         /* store only one blank */
         lastWasBlank=1;
@@ -1725,11 +1758,11 @@ double _checkSimilarity(const char *s1, const char *s2, int ign)
       t=s2;
       lmatch=0;
       while (*t) {
-        if (toupper(*s1)==toupper(*t)) {
+        if (toupper((unsigned char)*s1)==toupper((unsigned char)*t)) {
           lmatch=2;
           break;
         }
-        if (isalnum((int)*s1) && isalnum((int)*t)) {
+        if (isalnum((unsigned char)*s1) && isalnum((unsigned char)*t)) {
           lmatch=1;
           break;
         }
@@ -1757,11 +1790,11 @@ double _checkSimilarity(const char *s1, const char *s2, int ign)
           lmatch=2;
           break;
         }
-        if (toupper(*s1)==toupper(*t)) {
+        if (toupper((unsigned char)*s1)==toupper((unsigned char)*t)) {
           lmatch=1;
           break;
         }
-        if (isalnum((int)*s1) && isalnum((int)*t)) {
+        if (isalnum((unsigned char)*s1) && isalnum((unsigned char)*t)) {
           lmatch=1;
           break;
         }
@@ -2210,7 +2243,8 @@ int _splitVariableNameInNameAndIndex(const char *s, char **pVariableName, int *p
     return GWEN_ERROR_BAD_DATA;
   }
   name=(char *) malloc(len+1);
-  assert(name);
+  if (name==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
   memmove(name, pStart, len);
   name[len]=0;
 
@@ -2218,9 +2252,15 @@ int _splitVariableNameInNameAndIndex(const char *s, char **pVariableName, int *p
     /* we have an index */
     p++;
     pStart=p;
-    while (*p && *p!=']' && isdigit(*p)) {
-      index*=10;
-      index+=(*p)-'0';
+    while (*p && *p!=']' && isdigit((unsigned char)*p)) {
+      int digit=(*p)-'0';
+
+      if (index>(0x7fffffff-digit)/10) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Index overflow in variable name");
+        free(name);
+        return GWEN_ERROR_BAD_DATA;
+      }
+      index=index*10+digit;
       p++;
     }
     if (*p!=']') {
@@ -2231,6 +2271,7 @@ int _splitVariableNameInNameAndIndex(const char *s, char **pVariableName, int *p
     if (p==pStart) {
       index=GWEN_ERROR_NO_ADDRESS; /* meaning: ALL indices */
     }
+    p++;
   }
 
   if (*p==':') {
@@ -2238,9 +2279,15 @@ int _splitVariableNameInNameAndIndex(const char *s, char **pVariableName, int *p
     /* we might have a maxlen field */
     p++;
     pStart=p;
-    while (*p && isdigit(*p)) {
-      maxLen*=10;
-      maxLen+=(*p)-'0';
+    while (*p && isdigit((unsigned char)*p)) {
+      int digit=(*p)-'0';
+
+      if (maxLen>(0x7fffffff-digit)/10) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Maximum length overflow in variable name");
+        free(name);
+        return GWEN_ERROR_BAD_DATA;
+      }
+      maxLen=maxLen*10+digit;
       p++;
     }
     if (*p) {
@@ -2248,6 +2295,11 @@ int _splitVariableNameInNameAndIndex(const char *s, char **pVariableName, int *p
       free(name);
       return GWEN_ERROR_BAD_DATA;
     }
+  }
+  else if (*p) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected trailing characters in variable name");
+    free(name);
+    return GWEN_ERROR_BAD_DATA;
   }
 
   *pVariableName=name;
