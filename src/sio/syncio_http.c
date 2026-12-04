@@ -95,6 +95,125 @@ static int _parseContentLength(const char *s, int *outVal)
 
 
 
+static int _isHttpTokenChar(unsigned char c)
+{
+  if ((c>='A' && c<='Z') || (c>='a' && c<='z') || (c>='0' && c<='9'))
+    return 1;
+  switch (c) {
+  case '!': case '#': case '$': case '%': case '&': case '\'': case '*':
+  case '+': case '-': case '.': case '^': case '_': case '`': case '|': case '~':
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+
+
+static int _parseTransferEncodingValue(const char *s, int *seenChunked, int *tokenCount)
+{
+  const char *p;
+
+  if (s==NULL)
+    return GWEN_ERROR_INVALID;
+
+  p=s;
+  for (;;) {
+    const char *tokStart;
+    const char *tokEnd;
+    size_t tokLen;
+
+    while (*p==' ' || *p=='\t')
+      p++;
+    if (*p==0)
+      break;
+    if (*p==',') {
+      p++;
+      continue;
+    }
+
+    tokStart=p;
+    while (*p && *p!=',' && *p!=' ' && *p!='\t') {
+      if (!_isHttpTokenChar((unsigned char)*p))
+        return GWEN_ERROR_BAD_DATA;
+      p++;
+    }
+    tokEnd=p;
+    tokLen=(size_t)(tokEnd-tokStart);
+
+    while (*p==' ' || *p=='\t')
+      p++;
+    if (*p!=0 && *p!=',')
+      return GWEN_ERROR_BAD_DATA;
+
+    (*tokenCount)++;
+    if (tokLen==7 && strncasecmp(tokStart, "chunked", 7)==0) {
+      if (*seenChunked)
+        return GWEN_ERROR_BAD_DATA;
+      *seenChunked=1;
+    }
+    else {
+      if (*seenChunked)
+        return GWEN_ERROR_BAD_DATA;
+    }
+
+    if (*p==',')
+      p++;
+  }
+
+  return 0;
+}
+
+
+
+static int _parseTransferEncoding(GWEN_DB_NODE *dbHeaders, int *outIsChunked)
+{
+  GWEN_DB_NODE *dbVar;
+  int seenHeader=0;
+  int seenChunked=0;
+  int tokenCount=0;
+
+  if (outIsChunked)
+    *outIsChunked=0;
+  if (dbHeaders==NULL)
+    return 0;
+
+  dbVar=GWEN_DB_GetFirstVar(dbHeaders);
+  while (dbVar) {
+    const char *vname;
+
+    vname=GWEN_DB_VariableName(dbVar);
+    if (vname && strcasecmp(vname, "Transfer-Encoding")==0) {
+      GWEN_DB_NODE *dbVal;
+
+      seenHeader=1;
+      dbVal=GWEN_DB_GetFirstValue(dbVar);
+      while (dbVal) {
+        const char *s;
+        int rv;
+
+        s=GWEN_DB_GetCharValueFromNode(dbVal);
+        if (s==NULL)
+          return GWEN_ERROR_BAD_DATA;
+        rv=_parseTransferEncodingValue(s, &seenChunked, &tokenCount);
+        if (rv<0)
+          return rv;
+        dbVal=GWEN_DB_GetNextValue(dbVal);
+      }
+    }
+    dbVar=GWEN_DB_GetNextVar(dbVar);
+  }
+
+  if (seenHeader && tokenCount==0)
+    return GWEN_ERROR_BAD_DATA;
+
+  if (outIsChunked)
+    *outIsChunked=seenChunked;
+  return 0;
+}
+
+
+
 GWEN_SYNCIO *GWEN_SyncIo_Http_new(GWEN_SYNCIO *baseIo)
 {
   GWEN_SYNCIO *sio;
@@ -560,7 +679,7 @@ int GWEN_SyncIo_Http_ParseStatus(GWEN_SYNCIO *sio, char *buffer)
   s=p;
 
   /* read status code */
-  while (*p && isdigit((int)*p))
+  while (*p && isdigit((unsigned char)*p))
     p++;
   if (*p) {
     *p=0;
@@ -732,7 +851,6 @@ int GWEN_SyncIo_Http_ParseHeader(GWEN_SYNCIO *sio, char *buf)
   GWEN_SYNCIO_HTTP *xio;
   GWEN_SYNCIO *baseIo;
   char *p;
-  const char *s;
 
   assert(sio);
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_HTTP, sio);
@@ -784,6 +902,11 @@ int GWEN_SyncIo_Http_ParseHeader(GWEN_SYNCIO *sio, char *buf)
         p++;
       if (*p)
         GWEN_DB_SetCharValue(xio->dbHeaderIn, GWEN_PATH_FLAGS_CREATE_VAR, pVarBegin, p);
+      else if (strcasecmp(pVarBegin, "Content-Length")==0 ||
+               strcasecmp(pVarBegin, "Transfer-Encoding")==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Empty %s header", pVarBegin);
+        return GWEN_ERROR_BAD_DATA;
+      }
     }
     p=pNext;
   }
@@ -794,37 +917,60 @@ int GWEN_SyncIo_Http_ParseHeader(GWEN_SYNCIO *sio, char *buf)
 
   {
     int isChunked=0;
-    const char *clStr;
+    int teRv;
+    int hasCl=0;
+    int clVal=-1;
+    GWEN_DB_NODE *dbVar;
 
     /* header received, now read some settings from it */
-    s=GWEN_DB_GetCharValue(xio->dbHeaderIn, "Transfer-Encoding", 0, 0);
-    if (s && (-1!=GWEN_Text_ComparePattern(s, "*chunked*", 0))) {
+    teRv=_parseTransferEncoding(xio->dbHeaderIn, &isChunked);
+    if (teRv<0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or conflicting Transfer-Encoding header (%d)", teRv);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    if (isChunked) {
       /* chunked encoding, this means next we have to read the chunksize */
       DBG_DEBUG(GWEN_LOGDOMAIN, "Body is \"chunked\"");
       xio->currentReadChunkSize=-1;
       xio->readMode=GWEN_SyncIo_Http_Mode_ChunkSize;
-      isChunked=1;
     }
 
-    /* get size of body */
-    clStr=GWEN_DB_GetCharValue(xio->dbHeaderIn, "Content-Length", 0, NULL);
-    if (clStr) {
-      int clVal=-1;
-      int idx;
-      const char *clNext;
+    /* get size of body (inspect all Content-Length header lines and values) */
+    dbVar=GWEN_DB_GetFirstVar(xio->dbHeaderIn);
+    while (dbVar) {
+      const char *vname;
 
-      if (_parseContentLength(clStr, &clVal)<0) {
-        DBG_ERROR(GWEN_LOGDOMAIN, "Invalid Content-Length header [%s]", clStr);
-        return GWEN_ERROR_BAD_DATA;
-      }
-      for (idx=1; (clNext=GWEN_DB_GetCharValue(xio->dbHeaderIn, "Content-Length", idx, NULL))!=NULL; idx++) {
-        int nextVal=-1;
+      vname=GWEN_DB_VariableName(dbVar);
+      if (vname && strcasecmp(vname, "Content-Length")==0) {
+        GWEN_DB_NODE *dbVal;
 
-        if (_parseContentLength(clNext, &nextVal)<0 || nextVal!=clVal) {
-          DBG_ERROR(GWEN_LOGDOMAIN, "Conflicting Content-Length header [%s]", clNext);
+        dbVal=GWEN_DB_GetFirstValue(dbVar);
+        if (dbVal==NULL)
           return GWEN_ERROR_BAD_DATA;
+        while (dbVal) {
+          const char *clNext;
+          int nextVal=-1;
+
+          clNext=GWEN_DB_GetCharValueFromNode(dbVal);
+          if (clNext==NULL || _parseContentLength(clNext, &nextVal)<0) {
+            DBG_ERROR(GWEN_LOGDOMAIN, "Invalid Content-Length header [%s]", clNext?clNext:"");
+            return GWEN_ERROR_BAD_DATA;
+          }
+          if (!hasCl) {
+            hasCl=1;
+            clVal=nextVal;
+          }
+          else if (nextVal!=clVal) {
+            DBG_ERROR(GWEN_LOGDOMAIN, "Conflicting Content-Length header [%s]", clNext);
+            return GWEN_ERROR_BAD_DATA;
+          }
+          dbVal=GWEN_DB_GetNextValue(dbVal);
         }
       }
+      dbVar=GWEN_DB_GetNextVar(dbVar);
+    }
+
+    if (hasCl) {
       if (isChunked) {
         /* Transfer-Encoding: chunked takes precedence over Content-Length */
         xio->currentReadBodySize=-1;
@@ -1066,8 +1212,12 @@ int GWEN_SyncIo_Http_ReadChunk(GWEN_SYNCIO *sio, uint8_t *buffer, uint32_t size)
   /* we want to read binary data transparently */
   GWEN_SyncIo_AddFlags(baseIo, GWEN_SYNCIO_FLAGS_TRANSPARENT);
 
-  if ((int)size>xio->currentReadChunkSize)
-    size=xio->currentReadChunkSize;
+  if (xio->currentReadChunkSize<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid negative HTTP chunk size (%d)", xio->currentReadChunkSize);
+    return GWEN_ERROR_INTERNAL;
+  }
+  if (size>(uint32_t)xio->currentReadChunkSize)
+    size=(uint32_t)xio->currentReadChunkSize;
 
   rv=GWEN_SyncIo_Read(baseIo, buffer, size);
   if (rv<0) {
@@ -1129,10 +1279,10 @@ int GWEN_SyncIo_Http_ReadBody(GWEN_SYNCIO *sio, uint8_t *buffer, uint32_t size)
   GWEN_SyncIo_AddFlags(baseIo, GWEN_SYNCIO_FLAGS_TRANSPARENT);
 
   if ((xio->currentReadBodySize>=0) &&
-      ((int)size>xio->currentReadBodySize)) {
-    DBG_INFO(GWEN_LOGDOMAIN, "Adjusting read body size from %d to %d",
-             size, xio->currentReadBodySize);
-    size=xio->currentReadBodySize;
+      (size>(uint32_t)xio->currentReadBodySize)) {
+    DBG_INFO(GWEN_LOGDOMAIN, "Adjusting read body size from %u to %d",
+             (unsigned int)size, xio->currentReadBodySize);
+    size=(uint32_t)xio->currentReadBodySize;
   }
 
   rv=GWEN_SyncIo_Read(baseIo, buffer, size);
@@ -1357,7 +1507,10 @@ int GWEN_SyncIo_Http_WriteHeader(GWEN_SYNCIO *sio)
         GWEN_Buffer_AppendString(tbuf, "\r\n");
 
         if (strcasecmp(varName, "Transfer-Encoding")==0) {
-          if (s && (-1!=GWEN_Text_ComparePattern(s, "*chunked*", 0))) {
+          int outChunked=0;
+          int outTokCount=0;
+
+          if (s && _parseTransferEncodingValue(s, &outChunked, &outTokCount)==0 && outChunked) {
             /* chunked encoding, this means next we have to write the chunksize */
             xio->writeMode=GWEN_SyncIo_Http_Mode_ChunkSize;
           }
@@ -1630,11 +1783,10 @@ int GWEN_SyncIo_Http_RecvBody(GWEN_SYNCIO *sio, GWEN_BUFFER *buf)
       }
       if (firstRead) {
         GWEN_DB_NODE *db;
-        const char *te;
+        int isChunked=0;
 
         db=GWEN_SyncIo_Http_GetDbHeaderIn(sio);
-        te=GWEN_DB_GetCharValue(db, "Transfer-Encoding", 0, NULL);
-        if (!(te && (-1!=GWEN_Text_ComparePattern(te, "*chunked*", 0)))) {
+        if (_parseTransferEncoding(db, &isChunked)==0 && !isChunked) {
           bodySize=GWEN_DB_GetIntValue(db, "Content-length", 0, -1);
           if (bodySize!=-1)
             GWEN_Gui_ProgressSetTotal(pid, bodySize);
@@ -1772,11 +1924,10 @@ int GWEN_SyncIo_Http_RecvBodyToSio(GWEN_SYNCIO *sio, GWEN_SYNCIO *sout)
       }
       if (firstRead) {
         GWEN_DB_NODE *db;
-        const char *te;
+        int isChunked=0;
 
         db=GWEN_SyncIo_Http_GetDbHeaderIn(sio);
-        te=GWEN_DB_GetCharValue(db, "Transfer-Encoding", 0, NULL);
-        if (!(te && (-1!=GWEN_Text_ComparePattern(te, "*chunked*", 0)))) {
+        if (_parseTransferEncoding(db, &isChunked)==0 && !isChunked) {
           bodySize=GWEN_DB_GetIntValue(db, "Content-length", 0, -1);
           if (bodySize!=-1)
             GWEN_Gui_ProgressSetTotal(pid, bodySize);

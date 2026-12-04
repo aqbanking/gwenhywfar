@@ -196,7 +196,7 @@ int _readKey(const char *s, GWEN_BUFFER *buf, const char **next)
   int rv;
 
   /* skip blanks */
-  while(*s && isspace(*s))
+  while(*s && isspace((unsigned char)*s))
     s++;
   if (!(*s))
     return GWEN_ERROR_NO_DATA;
@@ -218,7 +218,7 @@ int _readKey(const char *s, GWEN_BUFFER *buf, const char **next)
     return GWEN_ERROR_BAD_DATA;
   }
   s++;
-  while(*s && isspace(*s))
+  while(*s && isspace((unsigned char)*s))
     s++;
   if (*s!=':') {
     DBG_INFO(GWEN_LOGDOMAIN, "missing colon char");
@@ -286,7 +286,7 @@ int _readSimpleValueAndReturnType(const char *s, GWEN_BUFFER *buf, const char **
   int elementType=GWEN_JSON_ELEMTYPE_UNKNOWN;
 
   /* skip blanks */
-  while(*s && isspace(*s))
+  while(*s && isspace((unsigned char)*s))
     s++;
   if (!(*s))
     return GWEN_ERROR_NO_DATA;
@@ -318,7 +318,7 @@ int _readSimpleValueAndReturnType(const char *s, GWEN_BUFFER *buf, const char **
     }
     /* determine type */
     p=GWEN_Buffer_GetStart(buf)+pos;
-    if (*p=='-' || *p=='.' || isdigit(*p)) {
+    if (*p=='-' || *p=='.' || isdigit((unsigned char)*p)) {
       elementType=GWEN_JSON_ELEMTYPE_NUM;
     }
     else if (strcasecmp(p, "TRUE")==0 || strcasecmp(p, "FALSE")==0) {
@@ -352,7 +352,7 @@ int _readTokenUntilChar(const char *s, GWEN_BUFFER *buf, int c, const char **nex
       else {
 	if (*s==c || strchr(",:{}[]", *s)!=NULL)
           break;
-        if (!iscntrl(*s)) {
+        if (!iscntrl((unsigned char)*s)) {
           GWEN_Buffer_AppendByte(buf, *s);
           bytesAdded++;
         }

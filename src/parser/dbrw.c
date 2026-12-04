@@ -25,6 +25,31 @@
 
 /* This file is included from db.c */
 
+static int _dbNameHasPathSep(const char *s)
+{
+  if (s) {
+    while (*s) {
+      if (*s=='/' || *s=='\\')
+        return 1;
+      s++;
+    }
+  }
+  return 0;
+}
+
+
+
+static int _dbNodeDepth(const GWEN_DB_NODE *n)
+{
+  int depth=0;
+
+  while (n && n->parent && depth<=512) {
+    depth++;
+    n=n->parent;
+  }
+  return depth;
+}
+
 
 
 int GWEN_DB_EscapeToBufferTolerant(const char *src, GWEN_BUFFER *buf)
@@ -195,6 +220,11 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
   int i;
   int err;
   int lastWasVar;
+
+  if (insert<0 || insert>=512) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "DB group write nesting depth exceeds maximum");
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   lastWasVar=0;
 
@@ -645,6 +675,11 @@ int GWEN_DB__ReadValues(GWEN_DB_NODE *n,
     return GWEN_ERROR_BAD_DATA;
   }
 
+  if (varName==NULL || *varName==0 || _dbNameHasPathSep(varName)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid path separator in DB variable name");
+    return GWEN_ERROR_BAD_DATA;
+  }
+
   dbVar=GWEN_DB_GetNode(n, varName, dbflags | GWEN_PATH_FLAGS_VARIABLE);
   if (dbVar==NULL) {
     DBG_INFO(GWEN_LOGDOMAIN, "Variable [%s] is not available", varName);
@@ -873,7 +908,7 @@ int GWEN_DB_ReadFromFastBuffer(GWEN_DB_NODE *n,
           if (*p=='{') {
             GWEN_DB_NODE *newGr;
 
-            if (level>=256) {
+            if (level>=256 || _dbNodeDepth(n)>=256) {
               DBG_ERROR(GWEN_LOGDOMAIN, "DB group nesting depth exceeds maximum (256)");
               GWEN_Buffer_free(tbuf);
               GWEN_Buffer_free(lbuf);
@@ -881,12 +916,24 @@ int GWEN_DB_ReadFromFastBuffer(GWEN_DB_NODE *n,
             }
             /* found start of group */
             *p1end=0;
+            if (_dbNameHasPathSep((const char *)p1begin)) {
+              DBG_ERROR(GWEN_LOGDOMAIN, "Invalid path separator in DB group name");
+              GWEN_Buffer_free(tbuf);
+              GWEN_Buffer_free(lbuf);
+              return GWEN_ERROR_BAD_DATA;
+            }
             rv=GWEN_DB_UnescapeToBufferTolerant((const char *)p1begin, tbuf);
             if (rv<0) {
               DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
               GWEN_Buffer_free(tbuf);
               GWEN_Buffer_free(lbuf);
               return rv;
+            }
+            if (_dbNameHasPathSep(GWEN_Buffer_GetStart(tbuf))) {
+              DBG_ERROR(GWEN_LOGDOMAIN, "Invalid path separator in unescaped DB group name");
+              GWEN_Buffer_free(tbuf);
+              GWEN_Buffer_free(lbuf);
+              return GWEN_ERROR_BAD_DATA;
             }
             newGr=GWEN_DB_GetGroup(n, dbflags, GWEN_Buffer_GetStart(tbuf));
             if (newGr==NULL) {

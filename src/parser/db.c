@@ -285,76 +285,112 @@ void GWEN_DB_Node_Unlink(GWEN_DB_NODE *n)
 
 
 
+static void _dbWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
+
+
+
 void GWEN_DB_Node_free(GWEN_DB_NODE *n)
 {
-  if (n) {
-    GWEN_LIST_FINI(GWEN_DB_NODE, n);
+  GWEN_DB_NODE *worklist=NULL;
 
-    /* free children */
-    if (n->children)
-      GWEN_DB_Node_List_free(n->children);
+  if (n==NULL)
+    return;
 
-    if (n->nodeFlags & GWEN_DB_NODE_FLAGS_SAFE) {
+  GWEN_LIST_FINI(GWEN_DB_NODE, n);
+  n->parent=NULL;
+  worklist=n;
+
+  while (worklist) {
+    GWEN_DB_NODE *cur=worklist;
+    uint32_t inheritSafe;
+
+    worklist=cur->parent;
+    cur->parent=NULL;
+    inheritSafe=(cur->nodeFlags & GWEN_DB_NODE_FLAGS_SAFE);
+
+    /* move children onto iterative worklist to avoid deep stack recursion */
+    if (cur->children) {
+      GWEN_DB_NODE *child;
+
+      while ((child=GWEN_DB_Node_List_First(cur->children))!=NULL) {
+        GWEN_DB_Node_List_Del(child);
+        GWEN_LIST_FINI(GWEN_DB_NODE, child);
+        child->nodeFlags|=inheritSafe;
+        child->parent=worklist;
+        worklist=child;
+      }
+      GWEN_DB_Node_List_free(cur->children);
+      cur->children=NULL;
+    }
+
+    if (cur->nodeFlags & GWEN_DB_NODE_FLAGS_SAFE) {
       /* free dynamic (allocated) data safely */
-      switch (n->typ) {
+      switch (cur->typ) {
       case GWEN_DB_NodeType_Group:
       case GWEN_DB_NodeType_Var:
-        if (n->data.dataName) {
-          int l=strlen(n->data.dataName);
+        if (cur->data.dataName) {
+          size_t l=strlen(cur->data.dataName);
           if (l)
-            memset(n->data.dataName, 0, l);
-          GWEN_Memory_dealloc(n->data.dataName);
+            _dbWipeMem(cur->data.dataName, l);
+          GWEN_Memory_dealloc(cur->data.dataName);
         }
         break;
 
       case GWEN_DB_NodeType_ValueChar:
-        if (n->data.dataChar) {
-          int l=strlen(n->data.dataChar);
+        if (cur->data.dataChar) {
+          size_t l=strlen(cur->data.dataChar);
           if (l)
-            memset(n->data.dataChar, 0, l);
-          GWEN_Memory_dealloc(n->data.dataChar);
+            _dbWipeMem(cur->data.dataChar, l);
+          GWEN_Memory_dealloc(cur->data.dataChar);
         }
         break;
       case GWEN_DB_NodeType_ValueBin:
-        if (n->data.dataBin && n->dataSize) {
-          memset(n->data.dataBin, 0, n->dataSize);
-          GWEN_Memory_dealloc(n->data.dataBin);
+        if (cur->data.dataBin) {
+          if (cur->dataSize)
+            _dbWipeMem(cur->data.dataBin, (size_t)cur->dataSize);
+          GWEN_Memory_dealloc(cur->data.dataBin);
         }
         break;
       case GWEN_DB_NodeType_ValuePtr:
-        n->data.dataPtr=NULL;
+        cur->data.dataPtr=NULL;
         break;
       case GWEN_DB_NodeType_ValueInt:
-        n->data.dataInt=0;
+        cur->data.dataInt=0;
         break;
       default:
-        DBG_WARN(GWEN_LOGDOMAIN, "Unknown node type (%d)", n->typ);
+        DBG_WARN(GWEN_LOGDOMAIN, "Unknown node type (%d)", cur->typ);
       }
     }
     else {
       /* free dynamic (allocated) data */
-      switch (n->typ) {
+      switch (cur->typ) {
       case GWEN_DB_NodeType_Group:
       case GWEN_DB_NodeType_Var:
-        GWEN_Memory_dealloc(n->data.dataName);
+        GWEN_Memory_dealloc(cur->data.dataName);
         break;
 
       case GWEN_DB_NodeType_ValueChar:
-        GWEN_Memory_dealloc(n->data.dataChar);
+        GWEN_Memory_dealloc(cur->data.dataChar);
         break;
       case GWEN_DB_NodeType_ValueBin:
-        GWEN_Memory_dealloc(n->data.dataBin);
+        GWEN_Memory_dealloc(cur->data.dataBin);
         break;
       case GWEN_DB_NodeType_ValuePtr:
       case GWEN_DB_NodeType_ValueInt:
         break;
       default:
-        DBG_WARN(GWEN_LOGDOMAIN, "Unknown node type (%d)", n->typ);
+        DBG_WARN(GWEN_LOGDOMAIN, "Unknown node type (%d)", cur->typ);
       }
     }
 
     DBG_VERBOUS(GWEN_LOGDOMAIN, "Freeing node itself");
-    GWEN_FREE_OBJECT(n);
+    GWEN_FREE_OBJECT(cur);
   }
 }
 

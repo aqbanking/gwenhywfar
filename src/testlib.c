@@ -783,6 +783,118 @@ static int check_parser_bounds(void)
     memcpy(bigTe+65000, "ChUnKeD", 7);
     ASSERT(GWEN_Text_ComparePattern(bigTe, "*chunked*", 0)>=0);
     free(bigTe);
+
+    /* DB path depth cap (>256 segments), '/' bypass rejection & iterative free */
+    {
+      GWEN_BUFFER *pathBuf;
+      GWEN_DB_NODE *dbRoot;
+      GWEN_DB_NODE *dbCur;
+      GWEN_BUFFER *outBuf;
+      const char *slashGrp="a/b {\n  int x=1\n}\n";
+      const char *escSlashGrp="a&2Fb {\n  int x=1\n}\n";
+      const char *slashVar="int a/b=1\n";
+
+      pathBuf=GWEN_Buffer_new(0, 1024, 0, 1);
+      for (k=0; k<260; k++) {
+        if (k>0)
+          GWEN_Buffer_AppendByte(pathBuf, '/');
+        GWEN_Buffer_AppendByte(pathBuf, 'g');
+      }
+      dbRoot=GWEN_DB_Group_new("root");
+      ASSERT(GWEN_DB_GetGroup(dbRoot, GWEN_DB_FLAGS_DEFAULT, GWEN_Buffer_GetStart(pathBuf))==NULL);
+      GWEN_Buffer_free(pathBuf);
+      GWEN_DB_Group_free(dbRoot);
+
+      dbRoot=GWEN_DB_Group_new("root");
+      ASSERT(GWEN_DB_ReadFromString(dbRoot, slashGrp, (int)strlen(slashGrp), GWEN_DB_FLAGS_DEFAULT)<0);
+      GWEN_DB_Group_free(dbRoot);
+      dbRoot=GWEN_DB_Group_new("root");
+      ASSERT(GWEN_DB_ReadFromString(dbRoot, escSlashGrp, (int)strlen(escSlashGrp), GWEN_DB_FLAGS_DEFAULT)<0);
+      GWEN_DB_Group_free(dbRoot);
+      dbRoot=GWEN_DB_Group_new("root");
+      ASSERT(GWEN_DB_ReadFromString(dbRoot, slashVar, (int)strlen(slashVar), GWEN_DB_FLAGS_DEFAULT)<0);
+      GWEN_DB_Group_free(dbRoot);
+
+      /* Programmatic 5000-deep DB tree with SAFE flag must free iteratively and refuse deep write */
+      dbRoot=GWEN_DB_Group_new("root");
+      GWEN_DB_SetNodeFlags(dbRoot, GWEN_DB_NODE_FLAGS_SAFE);
+      dbCur=dbRoot;
+      for (k=0; k<5000; k++) {
+        GWEN_DB_NODE *child;
+
+        child=GWEN_DB_Group_new("g");
+        GWEN_DB_AddGroup(dbCur, child);
+        dbCur=child;
+      }
+      GWEN_DB_SetCharValue(dbCur, GWEN_DB_FLAGS_OVERWRITE_VARS, "secret", "topsecret");
+      outBuf=GWEN_Buffer_new(0, 256, 0, 1);
+      ASSERT(GWEN_DB_WriteToBuffer(dbRoot, outBuf, GWEN_DB_FLAGS_DEFAULT)<0);
+      GWEN_Buffer_free(outBuf);
+      GWEN_DB_Group_free(dbRoot);
+    }
+
+    /* Multi-header Transfer-Encoding & strict token handling */
+    {
+      const char *teMultiOk="HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n";
+      const char *teNonFinal="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: gzip\r\n\r\n2\r\nhi\r\n0\r\n\r\n";
+      const char *teDup="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n";
+      const char *teSubstr="HTTP/1.1 200 OK\r\nTransfer-Encoding: xchunked\r\nContent-Length: 2\r\n\r\nok";
+      GWEN_BUFFER *bodyBuf;
+
+      memIo=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *)teMultiOk, (uint32_t)strlen(teMultiOk));
+      bufIo=GWEN_SyncIo_Buffered_new(memIo);
+      httpIo=GWEN_SyncIo_Http_new(bufIo);
+      ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+      bodyBuf=GWEN_Buffer_new(0, 32, 0, 1);
+      ASSERT(GWEN_SyncIo_Http_RecvBody(httpIo, bodyBuf)==200);
+      ASSERT(GWEN_Buffer_GetUsedBytes(bodyBuf)==2 && memcmp(GWEN_Buffer_GetStart(bodyBuf), "hi", 2)==0);
+      GWEN_Buffer_free(bodyBuf);
+      GWEN_SyncIo_free(httpIo);
+
+      memIo=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *)teNonFinal, (uint32_t)strlen(teNonFinal));
+      bufIo=GWEN_SyncIo_Buffered_new(memIo);
+      httpIo=GWEN_SyncIo_Http_new(bufIo);
+      ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+      ASSERT(GWEN_SyncIo_Read(httpIo, readTmp, sizeof(readTmp))==GWEN_ERROR_BAD_DATA);
+      GWEN_SyncIo_free(httpIo);
+
+      memIo=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *)teDup, (uint32_t)strlen(teDup));
+      bufIo=GWEN_SyncIo_Buffered_new(memIo);
+      httpIo=GWEN_SyncIo_Http_new(bufIo);
+      ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+      ASSERT(GWEN_SyncIo_Read(httpIo, readTmp, sizeof(readTmp))==GWEN_ERROR_BAD_DATA);
+      GWEN_SyncIo_free(httpIo);
+
+      memIo=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *)teSubstr, (uint32_t)strlen(teSubstr));
+      bufIo=GWEN_SyncIo_Buffered_new(memIo);
+      httpIo=GWEN_SyncIo_Http_new(bufIo);
+      ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+      bodyBuf=GWEN_Buffer_new(0, 32, 0, 1);
+      ASSERT(GWEN_SyncIo_Http_RecvBody(httpIo, bodyBuf)==200);
+      ASSERT(GWEN_Buffer_GetUsedBytes(bodyBuf)==2 && memcmp(GWEN_Buffer_GetStart(bodyBuf), "ok", 2)==0);
+      GWEN_Buffer_free(bodyBuf);
+      GWEN_SyncIo_free(httpIo);
+
+      {
+        const char *clConflict="HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 5\r\n\r\nhello";
+        memIo=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *)clConflict, (uint32_t)strlen(clConflict));
+        bufIo=GWEN_SyncIo_Buffered_new(memIo);
+        httpIo=GWEN_SyncIo_Http_new(bufIo);
+        ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+        ASSERT(GWEN_SyncIo_Read(httpIo, readTmp, sizeof(readTmp))==GWEN_ERROR_BAD_DATA);
+        GWEN_SyncIo_free(httpIo);
+      }
+    }
+
+    /* UTF-8 high-bit bytes in JSON keys/values (signed-char ctype UB check) */
+    {
+      const char *utf8Json="{\"\xc3\xa4\xc3\xb6\xc3\xbc\": \"\xc3\x9f\xe2\x82\xac\", \"n\": 42}";
+      GWEN_JSON_ELEM *jeUtf8;
+
+      jeUtf8=GWEN_JsonElement_fromString(utf8Json);
+      ASSERT(jeUtf8!=NULL);
+      GWEN_JsonElement_free(jeUtf8);
+    }
   }
   free(httpResp);
 
