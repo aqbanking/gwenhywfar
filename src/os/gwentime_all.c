@@ -812,8 +812,10 @@ int GWEN_Time__toString(const GWEN_TIME *t, const char *tmpl,
       char c;
 
       e=GWEN_Time__findTmplChar(ll, *s);
-      assert(e);
-      assert(e->content);
+      if (e==NULL || e->content==NULL) {
+        GWEN_TimeTmplChar_List_free(ll);
+        return GWEN_ERROR_MEMORY_FULL;
+      }
       if (s[1]=='*') {
         /* append full string */
         GWEN_Buffer_AppendString(buf, e->content);

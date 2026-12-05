@@ -309,23 +309,29 @@ int GWENHYWFAR_CB GWEN_SyncIo_File_Disconnect(GWEN_SYNCIO *sio)
   }
 
   if (!(GWEN_SyncIo_GetFlags(sio) & GWEN_SYNCIO_FLAGS_DONTCLOSE)) {
-    do {
-      rv=close(xio->fd);
-    }
-    while (rv==-1 && errno==EINTR);
+    int savedErrno=0;
+
+    rv=close(xio->fd);
+    if (rv==-1)
+      savedErrno=errno;
+    xio->fd=-1;
+    xio->ownsFd=0;
+    GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Disconnected);
 
     if (rv==-1) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "close(%s): %s", xio->path, strerror(errno));
-      switch (errno) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "close(%s): %s", xio->path, strerror(savedErrno));
+      switch (savedErrno) {
       case ENOSPC:
         return GWEN_ERROR_MEMORY_FULL;
       default:
         return GWEN_ERROR_IO;
       }
     }
+    return 0;
   }
 
   xio->fd=-1;
+  xio->ownsFd=0;
   GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Disconnected);
 
   return (int)rv;

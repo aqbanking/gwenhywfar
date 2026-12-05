@@ -483,7 +483,7 @@ static int GWENHYWFAR_CB GWEN_Crypt_KeyRsa_Encipher(GWEN_CRYPT_KEY *k,
     return GWEN_ERROR_BAD_DATA;
   }
 
-  if (GWEN_Crypt_Key_GetKeySize(k)<=0) {
+  if (GWEN_Crypt_Key_GetKeySize(k)<=0 || pOutLen==NULL) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Invalid key size");
     return GWEN_ERROR_INVALID;
   }

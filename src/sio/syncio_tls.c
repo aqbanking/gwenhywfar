@@ -2429,10 +2429,25 @@ int GWEN_SyncIo_Tls_GetPeerCert(GWEN_SYNCIO *sio)
 
 
 
-static int _gwenErrToErrno(int rv)
+static int _gwenErrToErrno(int rv, int savedErrno)
 {
   switch (rv) {
   case GWEN_ERROR_TIMEOUT:
+    /* GWEN_Socket_Read/Write maps transient non-blocking EAGAIN/EWOULDBLOCK
+     * to GWEN_ERROR_TIMEOUT with errno set, whereas a real select() wait
+     * timeout leaves errno cleared (0). Only map genuine EAGAIN/EWOULDBLOCK
+     * back to EAGAIN so real peer timeouts fail closed instead of spinning. */
+    if (savedErrno==EAGAIN
+#ifdef EWOULDBLOCK
+        || savedErrno==EWOULDBLOCK
+#endif
+       )
+      return EAGAIN;
+#ifdef ETIMEDOUT
+    return ETIMEDOUT;
+#else
+    return EIO;
+#endif
   case GWEN_ERROR_TRY_AGAIN:
     return EAGAIN;
   case GWEN_ERROR_INTERRUPTED:
@@ -2460,10 +2475,13 @@ ssize_t GWEN_SyncIo_Tls_Pull(gnutls_transport_ptr_t p, void *buf, size_t len)
   baseIo=GWEN_SyncIo_GetBaseIo(sio);
   assert(baseIo);
 
+  errno=0;
   rv=GWEN_SyncIo_Read(baseIo, buf, len);
   if (rv<0) {
+    int savedErrno=errno;
+
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-    gnutls_transport_set_errno(xio->session, _gwenErrToErrno(rv));
+    gnutls_transport_set_errno(xio->session, _gwenErrToErrno(rv, savedErrno));
     return (ssize_t)-1;
   }
 
@@ -2491,10 +2509,13 @@ ssize_t GWEN_SyncIo_Tls_Push(gnutls_transport_ptr_t p, const void *buf, size_t l
   baseIo=GWEN_SyncIo_GetBaseIo(sio);
   assert(baseIo);
 
+  errno=0;
   rv=GWEN_SyncIo_Write(baseIo, buf, len);
   if (rv<0) {
+    int savedErrno=errno;
+
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-    gnutls_transport_set_errno(xio->session, _gwenErrToErrno(rv));
+    gnutls_transport_set_errno(xio->session, _gwenErrToErrno(rv, savedErrno));
     return (ssize_t)-1;
   }
 

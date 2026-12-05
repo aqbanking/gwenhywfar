@@ -3532,7 +3532,7 @@ int _groupReadElement(GWEN_MSGENGINE *e,
       }
     }
     loopNr++;
-    if (maxnum==0 && GWEN_Buffer_GetPos(msgbuf)==posBeforeElem) {
+    if (!abortLoop && maxnum==0 && GWEN_Buffer_GetPos(msgbuf)==posBeforeElem) {
       DBG_ERROR(GWEN_LOGDOMAIN, "No forward progress while reading unbounded element");
       return -1;
     }

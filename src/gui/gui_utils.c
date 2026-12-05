@@ -32,9 +32,7 @@ int GWEN_Gui_ConvertString(const char *text, size_t len, GWEN_BUFFER *tbuf,
   int rv=0;
   iconv_t ic;
 
-  assert(tbuf);
-
-  if (len<0 || fromCs==NULL || toCs==NULL || (len>0 && text==NULL))
+  if (tbuf==NULL || fromCs==NULL || toCs==NULL || (len>0 && text==NULL))
     return GWEN_ERROR_INVALID;
 
   ic=iconv_open(toCs, fromCs);

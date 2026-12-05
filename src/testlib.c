@@ -420,6 +420,40 @@ int test_json(const char *fname, const char *sSearch)
 #include <gwenhywfar/cryptkeyrsa.h>
 #include <gwenhywfar/simpleptrlist.h>
 #include <gwenhywfar/stringlist2.h>
+#include <gwenhywfar/msgengine.h>
+#include <gwenhywfar/syncio_tls.h>
+
+static int g_tlsTimeoutReadCalls=0;
+
+static int GWENHYWFAR_CB _timeoutIoConnect(GWEN_SYNCIO *sio)
+{
+  GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Connected);
+  return 0;
+}
+
+static int GWENHYWFAR_CB _timeoutIoDisconnect(GWEN_SYNCIO *sio)
+{
+  GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Disconnected);
+  return 0;
+}
+
+static int GWENHYWFAR_CB _timeoutIoRead(GWEN_UNUSED GWEN_SYNCIO *sio,
+                                        GWEN_UNUSED uint8_t *buffer,
+                                        GWEN_UNUSED uint32_t size)
+{
+  errno=0;
+  g_tlsTimeoutReadCalls++;
+  if (g_tlsTimeoutReadCalls>=5)
+    return GWEN_ERROR_IO;
+  return GWEN_ERROR_TIMEOUT;
+}
+
+static int GWENHYWFAR_CB _timeoutIoWrite(GWEN_UNUSED GWEN_SYNCIO *sio,
+                                         GWEN_UNUSED const uint8_t *buffer,
+                                         uint32_t size)
+{
+  return (int)size;
+}
 
 static int check_core_sio_crypto_gui_security(void)
 {
@@ -760,6 +794,69 @@ static int check_core_sio_crypto_gui_security(void)
     ASSERT(GWEN_XMLNode_GetXPath(root, child, xbuf)==0);
     GWEN_Buffer_free(xbuf);
     GWEN_XMLNode_free(root);
+  }
+
+  /* 13. MsgEngine maxnum="0" group terminated by outer delimiter (FinTS HICAZ dayData pattern) */
+  {
+    const char *camtDefs=
+      "<GROUPs>"
+      "  <GROUPdef id=\"SegHead\" delimiter=\":\" hide=\"1\">"
+      "    <ELEM name=\"code\" type=\"AN\" maxsize=\"6\" />"
+      "    <ELEM name=\"seq\" type=\"num\" maxsize=\"15\" />"
+      "    <ELEM name=\"version\" type=\"num\" maxsize=\"3\" />"
+      "  </GROUPdef>"
+      "</GROUPs>"
+      "<SEGs>"
+      "  <SEGdef id=\"CamtSeg\" code=\"HCAZ\" version=\"1\" delimiter=\"+\" terminator=\"'\">"
+      "    <GROUP type=\"SegHead\" name=\"head\" />"
+      "    <GROUP name=\"booked\" delimiter=\":\">"
+      "      <ELEM name=\"dayData\" type=\"AN\" maxnum=\"0\" />"
+      "    </GROUP>"
+      "    <ELEM name=\"tail\" type=\"AN\" />"
+      "  </SEGdef>"
+      "</SEGs>";
+    GWEN_XMLNODE *cdefs;
+    GWEN_MSGENGINE *ce;
+    GWEN_BUFFER *cmsg;
+    GWEN_DB_NODE *cgr;
+
+    cdefs=GWEN_XMLNode_fromString(camtDefs, (int)strlen(camtDefs), GWEN_XML_FLAGS_DEFAULT);
+    ASSERT(cdefs!=NULL);
+    ce=GWEN_MsgEngine_new();
+    GWEN_MsgEngine_SetEscapeChar(ce, '?');
+    GWEN_MsgEngine_SetDefinitions(ce, cdefs, 1);
+    cmsg=GWEN_Buffer_new(0, 64, 0, 1);
+    GWEN_Buffer_AppendString(cmsg, "HCAZ:1:1+d1:d2+tail'");
+    GWEN_Buffer_Rewind(cmsg);
+    cgr=GWEN_DB_Group_new("msg");
+    ASSERT(GWEN_MsgEngine_ReadMessage(ce, "SEG", cmsg, cgr, 0)==0);
+    ASSERT(strcmp(GWEN_DB_GetCharValue(cgr, "CamtSeg/booked/dayData", 0, ""), "d1")==0);
+    ASSERT(strcmp(GWEN_DB_GetCharValue(cgr, "CamtSeg/booked/dayData", 1, ""), "d2")==0);
+    ASSERT(strcmp(GWEN_DB_GetCharValue(cgr, "CamtSeg/tail", 0, ""), "tail")==0);
+    GWEN_DB_Group_free(cgr);
+    GWEN_Buffer_free(cmsg);
+    GWEN_MsgEngine_free(ce);
+  }
+
+  /* 14. GWEN_SyncIo_Tls must fail closed on real GWEN_ERROR_TIMEOUT (errno==0) without spinning */
+  {
+    GWEN_SYNCIO *mockBase;
+    GWEN_SYNCIO *tlsIo;
+
+    g_tlsTimeoutReadCalls=0;
+    mockBase=GWEN_SyncIo_new("mock-timeout", NULL);
+    ASSERT(mockBase!=NULL);
+    GWEN_SyncIo_SetConnectFn(mockBase, _timeoutIoConnect);
+    GWEN_SyncIo_SetDisconnectFn(mockBase, _timeoutIoDisconnect);
+    GWEN_SyncIo_SetReadFn(mockBase, _timeoutIoRead);
+    GWEN_SyncIo_SetWriteFn(mockBase, _timeoutIoWrite);
+    tlsIo=GWEN_SyncIo_Tls_new(mockBase);
+    ASSERT(tlsIo!=NULL);
+    ASSERT(GWEN_SyncIo_Connect(tlsIo)<0);
+#ifndef GWEN_TLS_OPENSSL
+    ASSERT(g_tlsTimeoutReadCalls==1);
+#endif
+    GWEN_SyncIo_free(tlsIo);
   }
 
   return 0;
