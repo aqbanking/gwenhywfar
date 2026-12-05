@@ -1139,6 +1139,11 @@ int GWEN_Sar_ScanFile(GWEN_SAR *sr)
         GWEN_Buffer_free(mbuf);
         return GWEN_ERROR_BAD_DATA;
       }
+      if (tagLength!=20) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Invalid hash tag length (%u, expected 20)", (unsigned int)tagLength);
+        GWEN_Buffer_free(mbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
       /* only store position of file data */
       GWEN_SarFileHeader_SetHashPos(lastHeader, startOfTagData);
 
@@ -1403,6 +1408,13 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
 
     /* read and check hash */
     mpos=GWEN_SarFileHeader_GetHashPos(fh);
+    if (mpos==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Missing integrity hash for archive entry");
+      GWEN_MDigest_free(md);
+      if (!checkOnly)
+        unlink(fname);
+      return GWEN_ERROR_BAD_DATA;
+    }
     if (mpos) {
       GWEN_BUFFER *mbuf;
 
@@ -1411,6 +1423,8 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
       if (pos<0) {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", (int) pos);
         GWEN_MDigest_free(md);
+        if (!checkOnly)
+          unlink(fname);
         return (int) pos;
       }
 
@@ -1651,6 +1665,13 @@ int GWEN_Sar_ExtractAndDigestFileLink(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *f
 
   /* read and check hash */
   mpos=GWEN_SarFileHeader_GetHashPos(fh);
+  if (mpos==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing integrity hash for symlink archive entry");
+    GWEN_MDigest_free(md);
+    if (!checkOnly)
+      unlink(fname);
+    return GWEN_ERROR_BAD_DATA;
+  }
   if (mpos) {
     GWEN_BUFFER *mbuf;
 
@@ -1659,6 +1680,8 @@ int GWEN_Sar_ExtractAndDigestFileLink(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *f
     if (pos<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", (int) pos);
       GWEN_MDigest_free(md);
+      if (!checkOnly)
+        unlink(fname);
       return (int) pos;
     }
 
@@ -1786,6 +1809,11 @@ int GWEN_Sar_ExtractAndDigestFileDir(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
 
   /* read and check hash */
   mpos=GWEN_SarFileHeader_GetHashPos(fh);
+  if (mpos==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing integrity hash for directory archive entry");
+    GWEN_MDigest_free(md);
+    return GWEN_ERROR_BAD_DATA;
+  }
   if (mpos) {
     GWEN_BUFFER *mbuf;
 
@@ -1889,10 +1917,17 @@ int GWEN_Sar_ExtractAndDigestFileDir(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
 int GWEN_Sar_ExtractAndDigestFile(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh, int checkOnly)
 {
   int rv;
+  const char *path;
 
-  if (!checkOnly && !_isSafeArchivePath(GWEN_SarFileHeader_GetPath(fh))) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Unsafe path in archive: [%s]",
-              GWEN_SarFileHeader_GetPath(fh) ? GWEN_SarFileHeader_GetPath(fh) : "(null)");
+  if (fh==NULL)
+    return GWEN_ERROR_INVALID;
+  path=GWEN_SarFileHeader_GetPath(fh);
+  if (path==NULL || *path==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing path in archive header");
+    return GWEN_ERROR_BAD_DATA;
+  }
+  if (!checkOnly && !_isSafeArchivePath(path)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Unsafe path in archive: [%s]", path);
     return GWEN_ERROR_BAD_DATA;
   }
 

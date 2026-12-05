@@ -169,14 +169,32 @@ void _writeAsString(GWEN_DATE *gd)
 
 void GWEN_Date_AddDays(GWEN_DATE *gd, int days)
 {
-  GWEN_Date_setJulian(gd, gd->julian+days);
+  int64_t target;
+
+  if (gd==NULL)
+    return;
+  target=(int64_t)gd->julian+(int64_t)days;
+  if (target<GWEN_DATE_MIN_JULIAN || target>GWEN_DATE_MAX_JULIAN) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Julian date out of valid range");
+    return;
+  }
+  GWEN_Date_setJulian(gd, (int)target);
 }
 
 
 
 void GWEN_Date_SubDays(GWEN_DATE *gd, int days)
 {
-  GWEN_Date_setJulian(gd, gd->julian-days);
+  int64_t target;
+
+  if (gd==NULL)
+    return;
+  target=(int64_t)gd->julian-(int64_t)days;
+  if (target<GWEN_DATE_MIN_JULIAN || target>GWEN_DATE_MAX_JULIAN) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Julian date out of valid range");
+    return;
+  }
+  GWEN_Date_setJulian(gd, (int)target);
 }
 
 
@@ -185,6 +203,10 @@ GWEN_DATE *GWEN_Date_fromJulian(int julian)
 {
   GWEN_DATE *gd;
 
+  if (julian<GWEN_DATE_MIN_JULIAN || julian>GWEN_DATE_MAX_JULIAN) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Julian date out of valid range (%d)", julian);
+    return NULL;
+  }
   GWEN_NEW_OBJECT(GWEN_DATE, gd);
   GWEN_Date_setJulian(gd, julian);
   return gd;
@@ -384,9 +406,12 @@ int GWEN_Date_DaysInYear(const GWEN_DATE *gd)
   GWEN_DATE *gd11;
   int result;
 
-  assert(gd);
+  if (gd==NULL)
+    return 0;
 
   gd11=GWEN_Date_fromGregorian(gd->year, 1, 1);
+  if (gd11==NULL)
+    return 0;
   result=(gd->julian)-(gd11->julian)+1; /* count current day also (e.g. return 1 for Jan 1) */
   GWEN_Date_free(gd11);
 

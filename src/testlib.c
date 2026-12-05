@@ -662,6 +662,20 @@ static int check_crypto_tlv_os_security(void)
     /* Date / Timestamp bounds */
     ASSERT(GWEN_Date_fromGregorian(0, 1, 1)==NULL);
     ASSERT(GWEN_Date_fromGregorian(10000, 1, 1)==NULL);
+    ASSERT(GWEN_Date_fromJulian(-1)==NULL);
+    ASSERT(GWEN_Date_fromJulian(99999999)==NULL);
+    ASSERT(GWEN_Date_DaysInYear(NULL)==0);
+    {
+      GWEN_DATE *dtChk;
+
+      dtChk=GWEN_Date_fromGregorian(2026, 7, 15);
+      ASSERT(dtChk!=NULL);
+      GWEN_Date_AddDays(dtChk, 2147483647);
+      ASSERT(GWEN_Date_GetYear(dtChk)==2026 && GWEN_Date_GetMonth(dtChk)==7 && GWEN_Date_GetDay(dtChk)==15);
+      GWEN_Date_SubDays(dtChk, 2147483647);
+      ASSERT(GWEN_Date_GetYear(dtChk)==2026 && GWEN_Date_GetMonth(dtChk)==7 && GWEN_Date_GetDay(dtChk)==15);
+      GWEN_Date_free(dtChk);
+    }
     ASSERT(GWEN_Timestamp_new(2026, 99, 1, 0, 0, 0)==NULL);
     ASSERT(GWEN_Timestamp_new(10000, 1, 1, 0, 0, 0)==NULL);
     ASSERT(GWEN_Timestamp_fromInt64(-1)==NULL);
