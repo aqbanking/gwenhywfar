@@ -121,6 +121,8 @@ GWEN_INETADDRESS *GWEN_InetAddr_new(GWEN_AddressFamily af)
 
     ia->address=(struct sockaddr *)malloc(sizeof(struct sockaddr_un));
     assert(ia->address);
+    ia->size=sizeof(struct sockaddr_un);
+    memset(ia->address, 0, ia->size);
     aptr=(struct sockaddr_un *)(ia->address);
 #if defined(PF_UNIX)
     aptr->sun_family=PF_UNIX;
@@ -132,8 +134,6 @@ GWEN_INETADDRESS *GWEN_InetAddr_new(GWEN_AddressFamily af)
     return 0;
 #endif
     aptr->sun_path[0]=0;
-    ia->size=sizeof(struct sockaddr_un);
-    memset(ia->address, 0, ia->size);
     break;
   }
 

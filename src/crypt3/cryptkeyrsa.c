@@ -314,14 +314,19 @@ int GWENHYWFAR_CB GWEN_Crypt_KeyRsa_Sign(GWEN_CRYPT_KEY *k,
   xk=GWEN_INHERIT_GETDATA(GWEN_CRYPT_KEY, GWEN_CRYPT_KEY_RSA, k);
   assert(xk);
 
-  if (xk->modulus==NULL) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "No modulus in key data");
+  if (xk->modulus==NULL || gcry_mpi_cmp_ui(xk->modulus, 2)<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing modulus in key data");
     return GWEN_ERROR_BAD_DATA;
   }
 
-  if (xk->privExponent==NULL) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "No secret exponent in key data");
+  if (xk->privExponent==NULL || gcry_mpi_cmp_ui(xk->privExponent, 1)<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing secret exponent in key data");
     return GWEN_ERROR_BAD_DATA;
+  }
+
+  if (GWEN_Crypt_Key_GetKeySize(k)<=0 || pSignatureLen==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid key size or output length pointer");
+    return GWEN_ERROR_INVALID;
   }
 
   /* convert input to MPI */
@@ -384,14 +389,19 @@ static int GWENHYWFAR_CB GWEN_Crypt_KeyRsa_Verify(GWEN_CRYPT_KEY *k,
   xk=GWEN_INHERIT_GETDATA(GWEN_CRYPT_KEY, GWEN_CRYPT_KEY_RSA, k);
   assert(xk);
 
-  if (xk->modulus==NULL) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "No modulus in key data");
+  if (xk->modulus==NULL || gcry_mpi_cmp_ui(xk->modulus, 2)<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing modulus in key data");
     return GWEN_ERROR_BAD_DATA;
   }
 
-  if (xk->pubExponent==NULL) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "No public exponent in key data");
+  if (xk->pubExponent==NULL || gcry_mpi_cmp_ui(xk->pubExponent, 2)<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing public exponent in key data");
     return GWEN_ERROR_BAD_DATA;
+  }
+
+  if (GWEN_Crypt_Key_GetKeySize(k)<=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid key size");
+    return GWEN_ERROR_INVALID;
   }
 
 
@@ -463,14 +473,19 @@ static int GWENHYWFAR_CB GWEN_Crypt_KeyRsa_Encipher(GWEN_CRYPT_KEY *k,
   xk=GWEN_INHERIT_GETDATA(GWEN_CRYPT_KEY, GWEN_CRYPT_KEY_RSA, k);
   assert(xk);
 
-  if (xk->modulus==NULL) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "No modulus in key data");
+  if (xk->modulus==NULL || gcry_mpi_cmp_ui(xk->modulus, 2)<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing modulus in key data");
     return GWEN_ERROR_BAD_DATA;
   }
 
-  if (xk->pubExponent==NULL) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "No public exponent in key data");
+  if (xk->pubExponent==NULL || gcry_mpi_cmp_ui(xk->pubExponent, 2)<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing public exponent in key data");
     return GWEN_ERROR_BAD_DATA;
+  }
+
+  if (GWEN_Crypt_Key_GetKeySize(k)<=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid key size");
+    return GWEN_ERROR_INVALID;
   }
 
 
@@ -522,14 +537,19 @@ static int GWENHYWFAR_CB GWEN_Crypt_KeyRsa_Decipher(GWEN_CRYPT_KEY *k,
   xk=GWEN_INHERIT_GETDATA(GWEN_CRYPT_KEY, GWEN_CRYPT_KEY_RSA, k);
   assert(xk);
 
-  if (xk->modulus==NULL) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "No modulus in key data");
+  if (xk->modulus==NULL || gcry_mpi_cmp_ui(xk->modulus, 2)<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing modulus in key data");
     return GWEN_ERROR_BAD_DATA;
   }
 
-  if (xk->privExponent==NULL) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "No secret exponent in key data");
+  if (xk->privExponent==NULL || gcry_mpi_cmp_ui(xk->privExponent, 1)<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing secret exponent in key data");
     return GWEN_ERROR_BAD_DATA;
+  }
+
+  if (GWEN_Crypt_Key_GetKeySize(k)<=0 || pOutLen==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid key size or output length pointer");
+    return GWEN_ERROR_INVALID;
   }
 
 
@@ -606,6 +626,10 @@ static int GWEN_Crypt_KeyRsa__WriteMpi(GWEN_DB_NODE *db, const char *dbName, con
   size_t nbytes;
 
   /* write mpi as bin into a buffer which will be allocates by this function */
+  if (mpi==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing MPI (%s)", dbName?dbName:"");
+    return GWEN_ERROR_NO_DATA;
+  }
   err=gcry_mpi_aprint(GCRYMPI_FMT_USG, &buf, &nbytes, mpi);
   if (err) {
     DBG_INFO(GWEN_LOGDOMAIN, "gcry_mpi_aprint(%s): %s", dbName, gcry_strerror(err));
@@ -627,6 +651,14 @@ static int GWEN_Crypt_KeyRsa__MpiToBuffer(const gcry_mpi_t mpi, unsigned char *b
   size_t nwritten=0;
 
   /* write mpi as bin into the given buffer */
+  if (mpi==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing MPI");
+    return GWEN_ERROR_NO_DATA;
+  }
+  if (buf==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing output buffer");
+    return GWEN_ERROR_INVALID;
+  }
   err=gcry_mpi_print(GCRYMPI_FMT_USG, buf, nbytes, &nwritten, mpi);
   if (err) {
     DBG_INFO(GWEN_LOGDOMAIN, "gcry_mpi_print(): %s", gcry_strerror(err));
@@ -696,23 +728,23 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeyRsa_fromDb(GWEN_DB_NODE *db)
 
   /* read data */
   rv=GWEN_Crypt_KeyRsa__ReadMpi(dbR, "n", &(xk->modulus));
-  if (rv<0) {
-    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+  if (rv<0 || xk->modulus==NULL || gcry_mpi_cmp_ui(xk->modulus, 2)<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing RSA modulus (%d)", rv);
     GWEN_Crypt_Key_free(k);
     return NULL;
   }
 
   rv=GWEN_Crypt_KeyRsa__ReadMpi(dbR, "e", &(xk->pubExponent));
-  if (rv<0) {
-    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+  if (rv<0 || xk->pubExponent==NULL || gcry_mpi_cmp_ui(xk->pubExponent, 2)<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing RSA public exponent (%d)", rv);
     GWEN_Crypt_Key_free(k);
     return NULL;
   }
 
   if (!isPublic) {
     rv=GWEN_Crypt_KeyRsa__ReadMpi(dbR, "d", &(xk->privExponent));
-    if (rv<0) {
-      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    if (rv<0 || xk->privExponent==NULL || gcry_mpi_cmp_ui(xk->privExponent, 1)<0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing RSA secret exponent (%d)", rv);
       GWEN_Crypt_Key_free(k);
       return NULL;
     }

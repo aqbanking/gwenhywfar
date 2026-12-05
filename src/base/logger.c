@@ -797,18 +797,12 @@ int _logMessageToFunction(GWEN_LOGGER *lg, GWEN_LOGGER_LEVEL priority, const cha
   GWEN_BUFFER *mbuf;
   int rv;
 
-  mbuf=GWEN_Buffer_new(0, 256, 0, 1);
-  rv=_createMessage(lg, priority, s, mbuf);
-  if (rv) {
-    GWEN_Buffer_free(mbuf);
-    return rv;
-  }
-
   if (lg->logFunction==0) {
     fprintf(stderr, "LOGGER: Logtype is \"Function\", but no function is set.\n");
-    GWEN_Buffer_free(mbuf);
     return GWEN_ERROR_NOT_IMPLEMENTED;
   }
+
+  mbuf=GWEN_Buffer_new(0, 256, 0, 1);
   rv=_createMessage(lg, priority, s, mbuf);
   if (rv) {
     GWEN_Buffer_free(mbuf);
@@ -830,9 +824,14 @@ int _createMessage(GWEN_LOGGER *lg, GWEN_LOGGER_LEVEL priority, const char *s, G
   t=localtime(&tt);
 
   /* priority and timestamp */
-  GWEN_Buffer_AppendArgs(mbuf,
-                         "%d:%04d/%02d/%02d %02d-%02d-%02d:",
-			 priority, t->tm_year+1900, t->tm_mon+1, t->tm_mday, t->tm_hour, t->tm_min, t->tm_sec);
+  if (t) {
+    GWEN_Buffer_AppendArgs(mbuf,
+                           "%d:%04d/%02d/%02d %02d-%02d-%02d:",
+                           priority, t->tm_year+1900, t->tm_mon+1, t->tm_mday, t->tm_hour, t->tm_min, t->tm_sec);
+  }
+  else {
+    GWEN_Buffer_AppendArgs(mbuf, "%d:0000/00/00 00-00-00:", priority);
+  }
   GWEN_Buffer_AppendString(mbuf, (lg->logIdent)?(lg->logIdent):"<empty>");
 #ifdef HAVE_GETPID
   GWEN_Buffer_AppendArgs(mbuf, "(%d)", (int)getpid());

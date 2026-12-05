@@ -35,6 +35,11 @@ int GWEN_MDigest_Gc_Begin(GWEN_MDIGEST *md)
   xmd=GWEN_INHERIT_GETDATA(GWEN_MDIGEST, GWEN_MDIGEST_GC, md);
   assert(xmd);
 
+  if (xmd->isOpen) {
+    gcry_md_close(xmd->handle);
+    xmd->isOpen=0;
+  }
+
   err=gcry_md_open(&xmd->handle, xmd->algo, xmd->flags);
   if (err) {
     DBG_INFO(GWEN_LOGDOMAIN, "gcry_md_open(): %d", err);
@@ -69,8 +74,23 @@ int GWEN_MDigest_Gc_End(GWEN_MDIGEST *md)
   }
 
   p=(uint8_t *)malloc(len);
-  assert(p);
-  memmove(p, gcry_md_read(xmd->handle, xmd->algo), len);
+  if (p==NULL) {
+    gcry_md_close(xmd->handle);
+    xmd->isOpen=0;
+    return GWEN_ERROR_MEMORY_FULL;
+  }
+  {
+    unsigned char *digest;
+
+    digest=gcry_md_read(xmd->handle, xmd->algo);
+    if (digest==NULL) {
+      free(p);
+      gcry_md_close(xmd->handle);
+      xmd->isOpen=0;
+      return GWEN_ERROR_GENERIC;
+    }
+    memmove(p, digest, len);
+  }
 
   GWEN_MDigest_SetDigestBuffer(md, p, len);
 

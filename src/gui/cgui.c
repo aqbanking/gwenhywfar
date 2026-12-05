@@ -111,7 +111,7 @@ void GWENHYWFAR_CB GWEN_Gui_CGui_FreeData(GWEN_UNUSED void *bp, void *p)
 
 
 
-char GWEN_Gui_CGui__readCharFromStdin(int waitFor)
+int GWEN_Gui_CGui__readCharFromStdin(int waitFor)
 {
   int chr;
 #ifdef HAVE_TERMIOS_H

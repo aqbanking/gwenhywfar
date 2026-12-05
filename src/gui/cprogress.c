@@ -246,11 +246,13 @@ int GWEN_Gui_CProgress_Log(GWEN_GUI_CPROGRESS *cp,
   if (!(GWEN_Gui_GetFlags(cp->gui) & GWEN_GUI_FLAGS_NONINTERACTIVE)) {
     GWEN_BUFFER *tbuf;
     const char *t;
+    uint32_t used;
 
     tbuf=GWEN_Buffer_new(0, 256, 0, 1);
     GWEN_Gui_GetRawText(cp->gui, text, tbuf);
     t=GWEN_Buffer_GetStart(tbuf);
-    if (t[GWEN_Buffer_GetUsedBytes(tbuf)-1]!='\n') {
+    used=GWEN_Buffer_GetUsedBytes(tbuf);
+    if (used==0 || t[used-1]!='\n') {
       GWEN_Buffer_AppendByte(tbuf, '\n');
       /* Just in case the buffer has been reallocated */
       t=GWEN_Buffer_GetStart(tbuf);

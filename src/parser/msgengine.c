@@ -810,6 +810,7 @@ int GWEN_MsgEngine__WriteElement(GWEN_MSGENGINE *e,
     if (rv==-1) {
       /* error */
       DBG_INFO(GWEN_LOGDOMAIN, "called from here");
+      GWEN_Buffer_free(data);
       return -1;
     }
     else if (rv==0) {
@@ -955,7 +956,6 @@ int GWEN_MsgEngine__WriteElement(GWEN_MSGENGINE *e,
                     "Value for element \"%s[%d]\" (mode \"%s\") not found",
                     name, loopNr,
                     GWEN_MsgEngine_GetMode(e));
-          GWEN_DB_Dump(gr, 4);
           GWEN_Buffer_free(data);
           return -1;
         }
@@ -1849,12 +1849,6 @@ int GWEN_MsgEngine__WriteGroup(GWEN_MSGENGINE *e,
                                           nodePath);
           if (rv==-1) {
             DBG_INFO(GWEN_LOGDOMAIN, "Error writing element");
-            DBG_INFO(GWEN_LOGDOMAIN, "Node is:");
-            GWEN_XMLNode_Dump(n, 1);
-            if (gr) {
-              DBG_INFO(GWEN_LOGDOMAIN, "Data is:");
-              GWEN_DB_Dump(gr, 1);
-            }
             return -1;
           }
           else if (rv==0) {
@@ -2009,18 +2003,6 @@ int GWEN_MsgEngine__WriteGroup(GWEN_MSGENGINE *e,
 
           if (rv==-1) {
             DBG_INFO(GWEN_LOGDOMAIN, "Could not write group \"%s\"", gtype);
-            if (gn) {
-              DBG_INFO(GWEN_LOGDOMAIN, "Node is:");
-              GWEN_XMLNode_Dump(gn, 1);
-            }
-            if (n) {
-              DBG_INFO(GWEN_LOGDOMAIN, "Referring node is:");
-              GWEN_XMLNode_Dump(n, 1);
-            }
-            if (gr) {
-              DBG_INFO(GWEN_LOGDOMAIN, "Data is:");
-              GWEN_DB_Dump(gr, 1);
-            }
             return -1;
           }
           else if (rv==0) {
@@ -3169,6 +3151,10 @@ int GWEN_MsgEngine__ReadGroup(GWEN_MSGENGINE *e,
         break;
 
       type=GWEN_XMLNode_GetData(n);
+      if (type==NULL) {
+        n=GWEN_XMLNode_Next(n);
+        continue;
+      }
 
 #ifdef HEAVY_DEBUG_MSGENGINE
       DBG_NOTICE(GWEN_LOGDOMAIN, "Reading group from here :");
@@ -3321,8 +3307,10 @@ int GWEN_MsgEngine__ReadGroup(GWEN_MSGENGINE *e,
   /* check whether there still are nodes which have not been read */
   while (n) {
     if (GWEN_XMLNode_GetType(n)==GWEN_XMLNodeTypeTag) {
-      if (strcasecmp(GWEN_XMLNode_GetData(n), "ELEM")==0 ||
-          strcasecmp(GWEN_XMLNode_GetData(n), "GROUP")==0) {
+      const char *ndata=GWEN_XMLNode_GetData(n);
+
+      if (ndata && (strcasecmp(ndata, "ELEM")==0 ||
+                    strcasecmp(ndata, "GROUP")==0)) {
         unsigned int i;
 
         i=atoi(GWEN_XMLNode_GetProperty(n, "minnum", "1"));
@@ -3399,8 +3387,10 @@ int _groupReadElement(GWEN_MSGENGINE *e,
   abortLoop=0;
   while ((maxnum==0 || loopNr<maxnum) && !abortLoop) {
     int c;
+    uint32_t posBeforeElem;
 
-    DBG_VERBOUS(GWEN_LOGDOMAIN, "Reading %s", name);
+    posBeforeElem=GWEN_Buffer_GetPos(msgbuf);
+    DBG_VERBOUS(GWEN_LOGDOMAIN, "Reading %s", name?name:"(unnamed)");
     if (GWEN_Buffer_GetBytesLeft(msgbuf)==0)
       break;
     c=GWEN_Buffer_PeekByte(msgbuf);
@@ -3542,6 +3532,10 @@ int _groupReadElement(GWEN_MSGENGINE *e,
       }
     }
     loopNr++;
+    if (maxnum==0 && GWEN_Buffer_GetPos(msgbuf)==posBeforeElem) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "No forward progress while reading unbounded element");
+      return -1;
+    }
   } /* while */
   if (loopNr<minnum) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Premature end of message (too few ELEM repeats)");
@@ -3825,7 +3819,11 @@ int GWEN_MsgEngine_ReadMessage(GWEN_MSGENGINE *e,
       storegrp=GWEN_DB_GetGroup(gr,
                                 GWEN_PATH_FLAGS_CREATE_GROUP,
                                 id);
-      assert(storegrp);
+      if (storegrp==NULL) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Could not create group \"%s\"", id?id:"(null)");
+        GWEN_DB_Group_free(tmpdb);
+        return -1;
+      }
 
       /* store the start position of this segment within the DB */
       startPos=GWEN_Buffer_GetPos(mbuf);
@@ -3844,11 +3842,6 @@ int GWEN_MsgEngine_ReadMessage(GWEN_MSGENGINE *e,
                   p,
                   GWEN_Buffer_GetPos(mbuf)-startPos,
                   GWEN_Buffer_GetPos(mbuf)-startPos);
-        GWEN_Text_DumpString(GWEN_Buffer_GetStart(mbuf)+startPos,
-                             GWEN_Buffer_GetUsedBytes(mbuf)-startPos,
-                             1);
-        DBG_ERROR(GWEN_LOGDOMAIN, "Stored data so far:");
-        GWEN_DB_Dump(storegrp, 2);
         GWEN_DB_Group_free(tmpdb);
         return -1;
       }
@@ -3859,6 +3852,11 @@ int GWEN_MsgEngine_ReadMessage(GWEN_MSGENGINE *e,
                           "segment/length",
                           GWEN_Buffer_GetPos(mbuf)-startPos);
       segments++;
+    }
+    if (GWEN_Buffer_GetPos(mbuf)<=posBak) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "No forward progress while reading message at pos=%04x", posBak);
+      GWEN_DB_Group_free(tmpdb);
+      return -1;
     }
     GWEN_DB_Group_free(tmpdb);
   } /* while */

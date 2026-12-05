@@ -672,6 +672,11 @@ int GWENHYWFAR_CB GWEN_ConfigMgrDir_GetUniqueId(GWEN_CONFIGMGR *cfg,
   xcfg=GWEN_INHERIT_GETDATA(GWEN_CONFIGMGR, GWEN_CONFIGMGR_DIR, cfg);
   assert(xcfg);
 
+  if (buffer==NULL || bufferLen==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid output buffer for unique id");
+    return GWEN_ERROR_INVALID;
+  }
+
   rv=GWEN_ConfigMgrDir__GetUniqueId(cfg, groupName, &uid);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "Could not create unique id (%d)", rv);
@@ -704,6 +709,11 @@ int GWENHYWFAR_CB GWEN_ConfigMgrDir_MkUniqueIdFromId(GWEN_CONFIGMGR *cfg,
   xcfg=GWEN_INHERIT_GETDATA(GWEN_CONFIGMGR, GWEN_CONFIGMGR_DIR, cfg);
   assert(xcfg);
 
+  if (buffer==NULL || bufferLen==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid output buffer for unique id");
+    return GWEN_ERROR_INVALID;
+  }
+
   rv=snprintf(ubuf, sizeof(ubuf)-1, "%08x", uid);
   if (rv>=sizeof(ubuf)-1) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Id longer than %d (%d)? SNH!", (int)(sizeof(ubuf)-1), rv);
@@ -730,7 +740,7 @@ int GWENHYWFAR_CB GWEN_ConfigMgrDir_MkUniqueIdFromId(GWEN_CONFIGMGR *cfg,
       DBG_INFO(GWEN_LOGDOMAIN, "Path already exists [%s]: %d",
                GWEN_Buffer_GetStart(nbuf), rv);
       GWEN_Buffer_free(nbuf);
-      return rv;
+      return GWEN_ERROR_FOUND;
     }
     GWEN_Buffer_free(nbuf);
 

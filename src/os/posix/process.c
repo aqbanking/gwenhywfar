@@ -391,31 +391,31 @@ void _setupPipeRedirectionsInChild(GWEN_PROCESS *pr)
   if (pr->filesStdin[0]!=-1) {
     close(pr->filesStdin[0]);
     pr->filesStdin[0]=-1;
-    close(0);
-    if (dup(pr->filesStdin[1])==-1) {
+    if (dup2(pr->filesStdin[1], 0)==-1) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Could not setup redirection");
     }
-    close(pr->filesStdin[1]);
+    if (pr->filesStdin[1]!=0)
+      close(pr->filesStdin[1]);
     pr->filesStdin[1]=-1;
   }
   if (pr->filesStdout[0]!=-1) {
     close(pr->filesStdout[0]);
     pr->filesStdout[0]=-1;
-    close(1);
-    if (dup(pr->filesStdout[1])==-1) {
+    if (dup2(pr->filesStdout[1], 1)==-1) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Could not setup redirection");
     }
-    close(pr->filesStdout[1]);
+    if (pr->filesStdout[1]!=1)
+      close(pr->filesStdout[1]);
     pr->filesStdout[1]=-1;
   }
   if (pr->filesStderr[0]!=-1) {
     close(pr->filesStderr[0]);
     pr->filesStderr[0]=-1;
-    close(2);
-    if (dup(pr->filesStderr[1])==-1) {
+    if (dup2(pr->filesStderr[1], 2)==-1) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Could not setup redirection");
     }
-    close(pr->filesStderr[1]);
+    if (pr->filesStderr[1]!=2)
+      close(pr->filesStderr[1]);
     pr->filesStderr[1]=-1;
   }
 }
@@ -432,11 +432,11 @@ void _setupFileRedirectionsInChild(GWEN_PROCESS *pr)
       DBG_ERROR(GWEN_LOGDOMAIN, "Could not open \"%s\" (errno=%d, \"%s\")", pr->filenameStdIn, errno, strerror(errno));
     }
     else {
-      close(0);
-      if (dup(fd)==-1) {
+      if (dup2(fd, 0)==-1) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Could not setup redirection STDIN to \"%s\"", pr->filenameStdIn);
       }
-      close(fd);
+      if (fd!=0)
+        close(fd);
     }
   }
 
@@ -446,19 +446,18 @@ void _setupFileRedirectionsInChild(GWEN_PROCESS *pr)
       DBG_ERROR(GWEN_LOGDOMAIN, "Could not open \"%s\" (errno=%d, \"%s\")", pr->filenameStdOut, errno, strerror(errno));
     }
     else {
-      close(1);
-      if (dup(fd)==-1) {
+      if (dup2(fd, 1)==-1) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Could not setup redirection STDOUT to \"%s\"", pr->filenameStdOut);
       }
-      close(fd);
+      if (fd!=1)
+        close(fd);
     }
   }
 
   if (pr->filenameStdErr) {
     if (pr->filenameStdOut && strcmp(pr->filenameStdOut, pr->filenameStdErr)==0) {
       /* stdout and stderr are redirected to the same file, reuse stdout for stderr */
-      close(2);
-      if (dup(1)==-1) {
+      if (dup2(1, 2)==-1) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Could not setup redirection STDERR to \"%s\"", pr->filenameStdErr);
       }
     }
@@ -468,11 +467,11 @@ void _setupFileRedirectionsInChild(GWEN_PROCESS *pr)
         DBG_ERROR(GWEN_LOGDOMAIN, "Could not open \"%s\" (errno=%d, \"%s\")", pr->filenameStdErr, errno, strerror(errno));
       }
       else {
-        close(2);
-        if (dup(fd)==-1) {
+        if (dup2(fd, 2)==-1) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Could not setup redirection STDERR to \"%s\"", pr->filenameStdErr);
         }
-        close(fd);
+        if (fd!=2)
+          close(fd);
       }
     }
   }
@@ -756,13 +755,15 @@ int GWEN_Process_WaitAndRead(GWEN_PROCESS *pr, GWEN_BUFFER *stdOutBuffer, GWEN_B
     int flags;
 
     flags=fcntl(fdStdOut, F_GETFL, 0);
-    fcntl(fdStdOut, F_SETFL, flags | O_NONBLOCK);
+    if (flags!=-1)
+      fcntl(fdStdOut, F_SETFL, flags | O_NONBLOCK);
   }
   if (fdStdErr!=-1) {
     int flags;
 
     flags=fcntl(fdStdErr, F_GETFL, 0);
-    fcntl(fdStdErr, F_SETFL, flags | O_NONBLOCK);
+    if (flags!=-1)
+      fcntl(fdStdErr, F_SETFL, flags | O_NONBLOCK);
   }
 
   for (;;) {

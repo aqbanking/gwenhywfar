@@ -168,11 +168,18 @@ const char *GWEN_SyncIo_File_GetPath(const GWEN_SYNCIO *sio)
 
 
 
-void GWENHYWFAR_CB GWEN_SyncIo_File_FreeData(GWEN_UNUSED void *bp, void *p)
+void GWENHYWFAR_CB GWEN_SyncIo_File_FreeData(void *bp, void *p)
 {
+  GWEN_SYNCIO *sio;
   GWEN_SYNCIO_FILE *xio;
 
+  sio=(GWEN_SYNCIO *)bp;
   xio=(GWEN_SYNCIO_FILE *) p;
+  if (xio->fd!=-1 && xio->ownsFd &&
+      (sio==NULL || !(GWEN_SyncIo_GetFlags(sio) & GWEN_SYNCIO_FLAGS_DONTCLOSE))) {
+    close(xio->fd);
+    xio->fd=-1;
+  }
   free(xio->path);
   GWEN_FREE_OBJECT(xio);
 }
@@ -279,6 +286,7 @@ int GWENHYWFAR_CB GWEN_SyncIo_File_Connect(GWEN_SYNCIO *sio)
   }
 
   xio->fd=fd;
+  xio->ownsFd=1;
   GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Connected);
 
   return 0;

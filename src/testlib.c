@@ -409,6 +409,362 @@ int test_json(const char *fname, const char *sSearch)
 
 
 
+#include <gwenhywfar/syncio_memory.h>
+#include <gwenhywfar/syncio_buffered.h>
+#include <gwenhywfar/syncio_http.h>
+#include <gwenhywfar/tlv.h>
+#include <gwenhywfar/mdigest.h>
+#include <gwenhywfar/text.h>
+#include <gwenhywfar/sar.h>
+#include <gwenhywfar/gui_be.h>
+#include <gwenhywfar/cryptkeyrsa.h>
+#include <gwenhywfar/simpleptrlist.h>
+#include <gwenhywfar/stringlist2.h>
+
+static int check_core_sio_crypto_gui_security(void)
+{
+  /* 1. HTTP smuggling: path-separator header aliasing, empty/whitespace names, embedded NUL */
+  {
+    const char *badHeaders[4]={
+      "HTTP/1.1 200 OK\r\n/Content-Length: 2\r\n\r\nok",
+      "HTTP/1.1 200 OK\r\nFoo/Bar: baz\r\nContent-Length: 2\r\n\r\nok",
+      "HTTP/1.1 200 OK\r\n: empty\r\nContent-Length: 2\r\n\r\nok",
+      "HTTP/1.1 200 OK\r\n X-Leading-Ws: 1\r\nContent-Length: 2\r\n\r\nok"
+    };
+    const char nulHeader[]="HTTP/1.1 200 OK\r\nX-A: 1\0Content-Length: 99\r\nContent-Length: 2\r\n\r\nok";
+    uint8_t readTmp[32];
+    int idx;
+
+    for (idx=0; idx<4; idx++) {
+      GWEN_SYNCIO *memIo;
+      GWEN_SYNCIO *bufIo;
+      GWEN_SYNCIO *httpIo;
+
+      memIo=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *)badHeaders[idx], (int)strlen(badHeaders[idx]));
+      bufIo=GWEN_SyncIo_Buffered_new(memIo);
+      httpIo=GWEN_SyncIo_Http_new(bufIo);
+      ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+      ASSERT(GWEN_SyncIo_Read(httpIo, readTmp, sizeof(readTmp))==GWEN_ERROR_BAD_DATA);
+      GWEN_SyncIo_free(httpIo);
+    }
+
+    {
+      GWEN_SYNCIO *memIo;
+      GWEN_SYNCIO *bufIo;
+      GWEN_SYNCIO *httpIo;
+
+      memIo=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *)nulHeader, (int)(sizeof(nulHeader)-1));
+      bufIo=GWEN_SyncIo_Buffered_new(memIo);
+      httpIo=GWEN_SyncIo_Http_new(bufIo);
+      ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+      ASSERT(GWEN_SyncIo_Read(httpIo, readTmp, sizeof(readTmp))==GWEN_ERROR_BAD_DATA);
+      GWEN_SyncIo_free(httpIo);
+    }
+
+    /* Outgoing Content-Length: -1 must be omitted (not written as Content-Length:-1) */
+    {
+      GWEN_BUFFER *outBuf;
+      GWEN_SYNCIO *memIo;
+      GWEN_SYNCIO *httpIo;
+
+      outBuf=GWEN_Buffer_new(0, 256, 0, 1);
+      memIo=GWEN_SyncIo_Memory_new(outBuf, 1);
+      httpIo=GWEN_SyncIo_Http_new(memIo);
+      ASSERT(GWEN_SyncIo_Connect(httpIo)==0);
+      GWEN_DB_SetCharValue(GWEN_SyncIo_Http_GetDbCommandOut(httpIo), GWEN_DB_FLAGS_OVERWRITE_VARS,
+                           "command", "GET");
+      GWEN_DB_SetCharValue(GWEN_SyncIo_Http_GetDbCommandOut(httpIo), GWEN_DB_FLAGS_OVERWRITE_VARS,
+                           "url", "/test");
+      GWEN_DB_SetCharValue(GWEN_SyncIo_Http_GetDbCommandOut(httpIo), GWEN_DB_FLAGS_OVERWRITE_VARS,
+                           "protocol", "HTTP/1.1");
+      GWEN_DB_SetIntValue(GWEN_SyncIo_Http_GetDbHeaderOut(httpIo), GWEN_DB_FLAGS_OVERWRITE_VARS,
+                          "Content-Length", -1);
+      ASSERT(GWEN_SyncIo_Write(httpIo, (const uint8_t *)"", 0)>=0);
+      ASSERT(strstr(GWEN_Buffer_GetStart(outBuf), "Content-Length:-1")==NULL);
+      GWEN_SyncIo_free(httpIo);
+    }
+  }
+
+  /* 2. SAR archive ScanFile bounds & CheckArchive UAF/double-free safety */
+  {
+    const char *badSar1="/tmp/gwen_test_sar_oversize.sar";
+    const char *badSar2="/tmp/gwen_test_sar_badhash.sar";
+    FILE *f;
+
+    /* (a) Oversized GWEN_SAR_TAG_HEADER (tag 0x01 constructed = 0x21) length (0x7fffffff) */
+    f=fopen(badSar1, "wb");
+    if (f) {
+      const uint8_t raw[6]={ 0x21, 0x84, 0x7f, 0xff, 0xff, 0xff };
+      fwrite(raw, 1, sizeof(raw), f);
+      fclose(f);
+      ASSERT(GWEN_Sar_CheckArchive(badSar1)<0);
+      remove(badSar1);
+    }
+
+    /* (b) Header with mismatched hash triggers CheckFile error (formerly UAF/double-free) */
+    f=fopen(badSar2, "wb");
+    if (f) {
+      GWEN_BUFFER *sarBuf;
+      GWEN_BUFFER *hdrBuf;
+      const uint8_t badHash[20]={ 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20 };
+      const uint8_t ftype=1;
+
+      hdrBuf=GWEN_Buffer_new(0, 64, 0, 1);
+      GWEN_TLV_DirectlyToBuffer(0x04, 0x00, "ok.txt", 7, 1, hdrBuf);
+      GWEN_TLV_DirectlyToBuffer(0x05, 0x00, &ftype, 1, 1, hdrBuf);
+      sarBuf=GWEN_Buffer_new(0, 128, 0, 1);
+      GWEN_TLV_DirectlyToBuffer(0x01, 0x20, GWEN_Buffer_GetStart(hdrBuf),
+                                (int)GWEN_Buffer_GetUsedBytes(hdrBuf), 1, sarBuf);
+      GWEN_TLV_DirectlyToBuffer(0x02, 0x00, "", 0, 1, sarBuf);
+      GWEN_TLV_DirectlyToBuffer(0x03, 0x00, badHash, 20, 1, sarBuf);
+      fwrite(GWEN_Buffer_GetStart(sarBuf), 1, GWEN_Buffer_GetUsedBytes(sarBuf), f);
+      fclose(f);
+      GWEN_Buffer_free(sarBuf);
+      GWEN_Buffer_free(hdrBuf);
+      ASSERT(GWEN_Sar_CheckArchive(badSar2)<0);
+      remove(badSar2);
+    }
+  }
+
+  /* 3. CProgress_Log uint32 underflow on empty / HTML-only log message */
+  {
+    GWEN_GUI *cgui;
+    GWEN_GUI *oldGui;
+    uint32_t pid;
+
+    cgui=GWEN_Gui_CGui_new();
+    ASSERT(cgui!=NULL);
+    GWEN_Gui_SubFlags(cgui, GWEN_GUI_FLAGS_NONINTERACTIVE);
+    oldGui=GWEN_Gui_GetGui();
+    GWEN_Gui_SetGui(cgui);
+    pid=GWEN_Gui_ProgressStart(0, "t", "txt", 0, 0);
+    ASSERT(GWEN_Gui_ProgressLog(pid, GWEN_LoggerLevel_Debug, "")==0);
+    ASSERT(GWEN_Gui_ProgressLog(pid, GWEN_LoggerLevel_Debug, "<html><b>only</b></html>")==0);
+    ASSERT(GWEN_Gui_ProgressEnd(pid)==0);
+    GWEN_Gui_SetGui(oldGui);
+    GWEN_Gui_free(cgui);
+  }
+
+  /* 4. RSA zero/trivial modulus/exponent, negative keySize, NULL secretExponent */
+  {
+    GWEN_DB_NODE *db;
+    GWEN_CRYPT_KEY *k;
+    const uint8_t zero1[1]={ 0x00 };
+    const uint8_t one1[1]={ 0x01 };
+    const uint8_t exp3[1]={ 0x03 };
+    const uint8_t modOk[4]={ 0x00, 0x00, 0x00, 0x21 };
+    uint8_t outBuf[32];
+    uint32_t outLen;
+
+    db=GWEN_DB_Group_new("key");
+    GWEN_DB_SetCharValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "cryptAlgoId", "rsa");
+    GWEN_DB_SetIntValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "keySize", 64);
+    GWEN_DB_SetIntValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "rsa/isPublic", 1);
+    GWEN_DB_SetBinValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "rsa/n", zero1, 1);
+    GWEN_DB_SetBinValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "rsa/e", exp3, 1);
+    ASSERT(GWEN_Crypt_KeyRsa_fromDb(db)==NULL);
+
+    GWEN_DB_SetBinValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "rsa/n", one1, 1);
+    ASSERT(GWEN_Crypt_KeyRsa_fromDb(db)==NULL);
+
+    GWEN_DB_SetBinValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "rsa/n", modOk, sizeof(modOk));
+    GWEN_DB_SetBinValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "rsa/e", zero1, 1);
+    ASSERT(GWEN_Crypt_KeyRsa_fromDb(db)==NULL);
+
+    GWEN_DB_SetBinValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "rsa/e", exp3, 1);
+    GWEN_DB_SetIntValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "keySize", 0);
+    ASSERT(GWEN_Crypt_KeyRsa_fromDb(db)==NULL);
+    GWEN_DB_SetIntValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "keySize", -8);
+    ASSERT(GWEN_Crypt_KeyRsa_fromDb(db)==NULL);
+
+    GWEN_DB_SetIntValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "keySize", 4);
+    k=GWEN_Crypt_KeyRsa_fromDb(db);
+    ASSERT(k!=NULL);
+    outLen=sizeof(outBuf);
+    ASSERT(GWEN_Crypt_KeyRsa_GetSecretExponent(k, outBuf, &outLen)<0);
+    GWEN_Crypt_Key_free(k);
+    GWEN_DB_Group_free(db);
+  }
+
+  /* 5. GWEN_Time >8 repeated specifier template & Milliseconds 64-bit math */
+  {
+    GWEN_TIME *ti;
+    GWEN_BUFFER *tb;
+
+    ti=GWEN_Time_fromUtcString("20260715-12:34:56", "YYYYMMDD-hh:mm:ss");
+    ASSERT(ti!=NULL);
+    ASSERT(GWEN_Time_Milliseconds(ti)>1700000000000.0);
+    tb=GWEN_Buffer_new(0, 64, 0, 1);
+    ASSERT(GWEN_Time_toUtcString(ti, "YYYYYYYYYYYY-MM-DD", tb)==0);
+    ASSERT(GWEN_Buffer_GetUsedBytes(tb)>0);
+    GWEN_Buffer_free(tb);
+    GWEN_Time_free(ti);
+  }
+
+  /* 6. GWEN_SimplePtrList_Clear CoW preservation & usedEntries reset */
+  {
+    GWEN_SIMPLEPTRLIST *pl1;
+    GWEN_SIMPLEPTRLIST *pl2;
+    int a=1, b=2;
+
+    pl1=GWEN_SimplePtrList_new(4, 4);
+    ASSERT(pl1!=NULL);
+    GWEN_SimplePtrList_AddPtr(pl1, &a);
+    GWEN_SimplePtrList_AddPtr(pl1, &b);
+    pl2=GWEN_SimplePtrList_LazyCopy(pl1);
+    ASSERT(pl2!=NULL);
+    GWEN_SimplePtrList_Clear(pl2);
+    ASSERT(GWEN_SimplePtrList_GetUsedEntries(pl2)==0);
+    ASSERT(GWEN_SimplePtrList_GetUsedEntries(pl1)==2);
+    ASSERT(GWEN_SimplePtrList_GetPtrAt(pl1, 0)==&a);
+    ASSERT(GWEN_SimplePtrList_GetPtrAt(pl1, 1)==&b);
+    GWEN_SimplePtrList_free(pl2);
+    GWEN_SimplePtrList_free(pl1);
+  }
+
+  /* 7. GWEN_Gui_ConvertFromUtf8 on UTF-8 locale (charSet==NULL) & SetPasswordDb self-assign */
+  {
+    GWEN_GUI *gui;
+    GWEN_BUFFER *cb;
+    GWEN_DB_NODE *pdb;
+
+    gui=GWEN_Gui_new();
+    ASSERT(gui!=NULL);
+    GWEN_Gui_SetCharSet(gui, "UTF-8");
+    cb=GWEN_Buffer_new(0, 32, 0, 1);
+    ASSERT(GWEN_Gui_ConvertFromUtf8(gui, "hello", 5, cb)==0);
+    ASSERT(strcmp(GWEN_Buffer_GetStart(cb), "hello")==0);
+    ASSERT(GWEN_Gui_ConvertFromUtf8(gui, "hello", -1, cb)<0);
+    GWEN_Buffer_free(cb);
+
+    pdb=GWEN_DB_Group_new("pw");
+    GWEN_DB_SetCharValue(pdb, GWEN_DB_FLAGS_OVERWRITE_VARS, "p1", "secret");
+    GWEN_Gui_SetPasswordDb(gui, pdb, 0);
+    GWEN_Gui_SetPasswordDb(gui, pdb, 1);
+    ASSERT(GWEN_Gui_GetPasswordDb(gui)==pdb);
+    GWEN_Gui_free(gui);
+  }
+
+  /* 8. GWEN_StringList2_HasString & GWEN_StringList_RemoveCommonFirstEntries */
+  {
+    GWEN_STRINGLIST2 *sl2;
+    GWEN_STRINGLIST *slA;
+    GWEN_STRINGLIST *slB;
+
+    sl2=GWEN_StringList2_new();
+    GWEN_StringList2_AppendString(sl2, "alpha", 0, GWEN_StringList2_IntertMode_AlwaysAdd);
+    ASSERT(GWEN_StringList2_HasString(sl2, "alpha")==1);
+    ASSERT(GWEN_StringList2_HasString(sl2, "beta")==0);
+    ASSERT(GWEN_StringList2_HasString(sl2, NULL)==0);
+    GWEN_StringList2_free(sl2);
+
+    slA=GWEN_StringList_new();
+    slB=GWEN_StringList_new();
+    GWEN_StringList_AppendString(slA, "same", 0, 0);
+    GWEN_StringList_AppendString(slA, "aOnly", 0, 0);
+    GWEN_StringList_AppendString(slB, "same", 0, 0);
+    GWEN_StringList_AppendString(slB, "bOnly", 0, 0);
+    GWEN_StringList_RemoveCommonFirstEntries(slA, slB);
+    ASSERT(GWEN_StringList_Count(slA)==1);
+    ASSERT(GWEN_StringList_Count(slB)==1);
+    GWEN_StringList_free(slA);
+    GWEN_StringList_free(slB);
+  }
+
+  /* 9. GWEN_Debug_Snprintf truncation & INT_MIN safety */
+  {
+    char dbgBuf[12];
+    const char *dbgFmt="%d %x %s";
+
+    memset(dbgBuf, 'Z', sizeof(dbgBuf));
+    GWEN_Debug_Snprintf(dbgBuf, 4, dbgFmt, (-2147483647 - 1), 0xdeadbeefU, "abcdef");
+    ASSERT(dbgBuf[3]==0);
+    ASSERT(memcmp(dbgBuf+4, "ZZZZZZZZ", 8)==0);
+  }
+
+  /* 10. GWEN_TLV_DirectlyToBuffer, GWEN_Padd_MGF1, GWEN_Text_UnescapeToBuffer, GWEN_Buffer_ReserveBytes */
+  {
+    GWEN_BUFFER *tb;
+    uint8_t out[16];
+    GWEN_MDIGEST *md;
+    const char *badEsc1="abc%";
+    const char *badEsc2="abc%4";
+
+    tb=GWEN_Buffer_new(0, 64, 0, 1);
+    ASSERT(GWEN_TLV_DirectlyToBuffer(1, 0, NULL, -1, 1, tb)<0);
+    ASSERT(GWEN_TLV_DirectlyToBuffer(1, 0, "a", -2, 1, tb)<0);
+    ASSERT(GWEN_TLV_DirectlyToBuffer(1, 0, "a", 70000, 1, tb)<0);
+    ASSERT(GWEN_TLV_DirectlyToBuffer(1, 0, "a", 300, 0, tb)<0);
+    ASSERT(GWEN_TLV_DirectlyToBuffer(1, 0, "a", 1, 1, NULL)<0);
+
+    ASSERT(GWEN_Padd_MGF1(out, sizeof(out), (const uint8_t *)"s", 1, NULL)<0);
+    md=GWEN_MDigest_Sha256_new();
+    ASSERT(GWEN_Padd_MGF1(NULL, sizeof(out), (const uint8_t *)"s", 1, md)<0);
+    ASSERT(GWEN_Padd_MGF1(out, sizeof(out), NULL, 1, md)<0);
+    /* Double Begin must not leak handle under LSan */
+    ASSERT(GWEN_MDigest_Begin(md)==0);
+    ASSERT(GWEN_MDigest_Begin(md)==0);
+    ASSERT(GWEN_MDigest_End(md)==0);
+    GWEN_MDigest_free(md);
+
+    ASSERT(GWEN_Text_UnescapeToBuffer(badEsc1, tb)<0);
+    ASSERT(GWEN_Text_UnescapeToBuffer(badEsc2, tb)<0);
+
+    GWEN_Buffer_Reset(tb);
+    GWEN_Buffer_AppendString(tb, "hi");
+    ASSERT(GWEN_Buffer_ReserveBytes(tb, 8)==0);
+    ASSERT(strcmp(GWEN_Buffer_GetStart(tb), "hi")==0);
+    GWEN_Buffer_free(tb);
+  }
+
+  /* 11. GWEN_Date week-start-from-Sunday & quarter boundaries */
+  {
+    GWEN_DATE *dt;
+    GWEN_DATE *q;
+
+    dt=GWEN_Date_fromGregorian(2026, 7, 15);
+    ASSERT(dt!=NULL);
+    q=GWEN_Date_GetThisWeekStartFromSunday(dt);
+    ASSERT(q!=NULL && GWEN_Date_GetYear(q)==2026 && GWEN_Date_GetMonth(q)==7 && GWEN_Date_GetDay(q)==12);
+    GWEN_Date_free(q);
+
+    q=GWEN_Date_GetThisQuarterYearStart(dt);
+    ASSERT(q!=NULL && GWEN_Date_GetMonth(q)==7 && GWEN_Date_GetDay(q)==1);
+    GWEN_Date_free(q);
+    q=GWEN_Date_GetThisQuarterYearEnd(dt);
+    ASSERT(q!=NULL && GWEN_Date_GetMonth(q)==9 && GWEN_Date_GetDay(q)==30);
+    GWEN_Date_free(q);
+    GWEN_Date_free(dt);
+
+    dt=GWEN_Date_fromGregorian(2026, 10, 15);
+    ASSERT(dt!=NULL);
+    q=GWEN_Date_GetThisQuarterYearStart(dt);
+    ASSERT(q!=NULL && GWEN_Date_GetMonth(q)==10 && GWEN_Date_GetDay(q)==1);
+    GWEN_Date_free(q);
+    q=GWEN_Date_GetThisQuarterYearEnd(dt);
+    ASSERT(q!=NULL && GWEN_Date_GetMonth(q)==12 && GWEN_Date_GetDay(q)==31);
+    GWEN_Date_free(q);
+    GWEN_Date_free(dt);
+  }
+
+  /* 12. GWEN_XMLNode_GetXPath with NULL node data */
+  {
+    GWEN_XMLNODE *root;
+    GWEN_XMLNODE *child;
+    GWEN_BUFFER *xbuf;
+
+    root=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, "root");
+    child=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, NULL);
+    GWEN_XMLNode_AddChild(root, child);
+    xbuf=GWEN_Buffer_new(0, 64, 0, 1);
+    ASSERT(GWEN_XMLNode_GetXPath(root, child, xbuf)==0);
+    GWEN_Buffer_free(xbuf);
+    GWEN_XMLNode_free(root);
+  }
+
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
   int rv;
@@ -426,6 +782,7 @@ int main(int argc, char **argv)
        check_directory() ||
        check_list() ||
        check_constlist()
+       || check_core_sio_crypto_gui_security()
        || print_paths()
        ;
   }

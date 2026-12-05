@@ -345,15 +345,23 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
               break;
 
             case GWEN_DB_NodeType_ValueBin:
-              bbsize=cn->dataSize*2+1;
+              if (cn->dataSize>(((unsigned int)-1)-1U)/2U) {
+                DBG_ERROR(GWEN_LOGDOMAIN, "Binary value too large to hex-encode");
+                return GWEN_ERROR_BUFFER_OVERFLOW;
+              }
+              bbsize=cn->dataSize*2U+1U;
               binbuffer=(char *)GWEN_Memory_malloc(bbsize);
-              assert(binbuffer);
+              if (binbuffer==NULL) {
+                DBG_ERROR(GWEN_LOGDOMAIN, "Out of memory allocating hex buffer");
+                return GWEN_ERROR_MEMORY_FULL;
+              }
               typname="bin  ";
               if (!GWEN_Text_ToHex(cn->data.dataBin,
                                    cn->dataSize,
                                    binbuffer,
                                    bbsize)) {
                 DBG_ERROR(GWEN_LOGDOMAIN, "Error writing binary value");
+                GWEN_Memory_dealloc(binbuffer);
                 return GWEN_ERROR_GENERIC;
               }
               pvalue=binbuffer;

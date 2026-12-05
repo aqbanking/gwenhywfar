@@ -136,7 +136,11 @@ void GWEN_Gui_free(GWEN_GUI *gui)
       free(gui->name);
       free(gui->charSet);
 
-      GWEN_DB_Group_free(gui->dbPasswords);
+      if (gui->dbPasswords) {
+        GWEN_DB_ModifyBranchFlagsDown(gui->dbPasswords, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
+        GWEN_DB_Group_free(gui->dbPasswords);
+        gui->dbPasswords=NULL;
+      }
       if (gui->passwdStore)
         GWEN_PasswordStore_free(gui->passwdStore);
       GWEN_StringList_free(gui->badPasswords);
@@ -347,8 +351,13 @@ void GWEN_Gui_SetPasswordDb(GWEN_GUI *gui,
                             GWEN_DB_NODE *dbPasswords,
                             int persistent)
 {
-  GWEN_DB_Group_free(gui->dbPasswords);
-  gui->dbPasswords=dbPasswords;
+  if (gui->dbPasswords!=dbPasswords) {
+    if (gui->dbPasswords) {
+      GWEN_DB_ModifyBranchFlagsDown(gui->dbPasswords, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
+      GWEN_DB_Group_free(gui->dbPasswords);
+    }
+    gui->dbPasswords=dbPasswords;
+  }
   gui->persistentPasswords=persistent;
 }
 
