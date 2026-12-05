@@ -45,6 +45,7 @@
 #include <string.h>
 #include <errno.h>
 #include <ctype.h>
+#include <limits.h>
 
 #include <sys/types.h>
 #ifdef HAVE_SYS_STAT_H

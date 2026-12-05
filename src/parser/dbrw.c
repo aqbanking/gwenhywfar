@@ -1101,12 +1101,14 @@ int GWEN_DB_ReadFromString(GWEN_DB_NODE *n,
 
   if (len==0) {
     size_t slen=strlen(str);
-    if (slen>(size_t)((uint32_t)-1))
+    if (slen>(size_t)INT_MAX)
       return GWEN_ERROR_BUFFER_OVERFLOW;
     len=(int)slen;
   }
 
-  sio=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *) str, (uint32_t)len);
+  sio=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *) str, len);
+  if (!sio)
+    return GWEN_ERROR_MEMORY_FULL;
   rv=GWEN_DB_ReadFromIo(n, sio, dbflags);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
