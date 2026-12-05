@@ -37,6 +37,7 @@
 #include <gwenhywfar/debug.h>
 
 #include <assert.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -599,9 +600,13 @@ int GWEN_SyncIo_Helper_ReadFile(const char *fName, GWEN_BUFFER *dbuf)
       DBG_INFO(GWEN_LOGDOMAIN, "EOF met");
       break;
     }
+    if (rv>INT_MAX-bytesRead) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "File too large to read into buffer");
+      GWEN_SyncIo_Disconnect(sio);
+      GWEN_SyncIo_free(sio);
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
     bytesRead+=rv;
-
-    GWEN_Buffer_IncrementPos(dbuf, rv);
     GWEN_Buffer_AdjustUsedBytes(dbuf);
   }
 
@@ -719,6 +724,14 @@ int GWEN_SyncIo_Helper_CopyFile(const char *srcPath, const char *destPath)
     else if (rv==0) {
       DBG_INFO(GWEN_LOGDOMAIN, "EOF met");
       break;
+    }
+    if (rv>INT_MAX-bytesRead) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "File too large to copy");
+      GWEN_SyncIo_Disconnect(sioWrite);
+      GWEN_SyncIo_free(sioWrite);
+      GWEN_SyncIo_Disconnect(sioRead);
+      GWEN_SyncIo_free(sioRead);
+      return GWEN_ERROR_BUFFER_OVERFLOW;
     }
     bytesRead+=rv;
 

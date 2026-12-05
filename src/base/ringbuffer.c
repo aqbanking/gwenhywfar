@@ -160,7 +160,7 @@ void GWEN_RingBuffer_SkipBytesRead(GWEN_RINGBUFFER *rb,
     DBG_ERROR(GWEN_LOGDOMAIN, "Asked to skip more bytes than available");
     abort();
   }
-  rb->readPos=(rb->readPos+psize)%rb->bufferSize;
+  rb->readPos=(uint32_t)(((uint64_t)rb->readPos+(uint64_t)psize)%rb->bufferSize);
   rb->bytesUsed-=psize;
   rb->throughput+=psize;
 }
@@ -177,7 +177,7 @@ void GWEN_RingBuffer_SkipBytesWrite(GWEN_RINGBUFFER *rb,
     abort();
   }
 
-  rb->writePos=(rb->writePos+psize)%rb->bufferSize;
+  rb->writePos=(uint32_t)(((uint64_t)rb->writePos+(uint64_t)psize)%rb->bufferSize);
   rb->bytesUsed+=psize;
   if (rb->bytesUsed>rb->maxBytesUsed)
     rb->maxBytesUsed=rb->bytesUsed;

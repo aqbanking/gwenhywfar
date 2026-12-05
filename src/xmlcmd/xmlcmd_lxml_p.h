@@ -42,6 +42,7 @@ struct GWEN_XMLCMD_LXML {
 
   xmlNodePtr xmlNodeStack[GWEN_XMLCMD_LXML_PATH_MAXDEPTH];
   int currentStackPos;
+  int overflowDepth;
 
   GWEN_DB_NODE *dbRoot;             /* provided by caller (dont free) */
   GWEN_DB_NODE *currentDbGroup;     /* pointer, dont free */
