@@ -25,6 +25,31 @@
 
 /* This file is included from db.c */
 
+static int _dbNameHasPathSep(const char *s)
+{
+  if (s) {
+    while (*s) {
+      if (*s=='/' || *s=='\\')
+        return 1;
+      s++;
+    }
+  }
+  return 0;
+}
+
+
+
+static int _dbNodeDepth(const GWEN_DB_NODE *n)
+{
+  int depth=0;
+
+  while (n && n->parent && depth<=512) {
+    depth++;
+    n=n->parent;
+  }
+  return depth;
+}
+
 
 
 int GWEN_DB_EscapeToBufferTolerant(const char *src, GWEN_BUFFER *buf)
@@ -78,19 +103,19 @@ int GWEN_DB_UnescapeToBufferTolerant(const char *src, GWEN_BUFFER *buf)
 
     charHandled=0;
     if (*src=='&') {
-      if (strlen(src)>2) {
+      if (src[1] && src[2]) {
         unsigned char d1, d2;
         unsigned char c;
 
-        if (isxdigit((int)src[1]) && isxdigit((int)src[2])) {
-          /* skip '%' */
+        if (isxdigit((unsigned char)src[1]) && isxdigit((unsigned char)src[2])) {
+          /* skip '&' */
           src++;
           /* read first digit */
-          d1=(unsigned char)(toupper(*src));
+          d1=(unsigned char)(toupper((unsigned char)*src));
 
           /* get second digit */
           src++;
-          d2=(unsigned char)(toupper(*src));
+          d2=(unsigned char)(toupper((unsigned char)*src));
           /* compute character */
           d1-='0';
           if (d1>9)
@@ -195,6 +220,11 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
   int i;
   int err;
   int lastWasVar;
+
+  if (insert<0 || insert>=512) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "DB group write nesting depth exceeds maximum");
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   lastWasVar=0;
 
@@ -645,6 +675,11 @@ int GWEN_DB__ReadValues(GWEN_DB_NODE *n,
     return GWEN_ERROR_BAD_DATA;
   }
 
+  if (varName==NULL || *varName==0 || _dbNameHasPathSep(varName)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid path separator in DB variable name");
+    return GWEN_ERROR_BAD_DATA;
+  }
+
   dbVar=GWEN_DB_GetNode(n, varName, dbflags | GWEN_PATH_FLAGS_VARIABLE);
   if (dbVar==NULL) {
     DBG_INFO(GWEN_LOGDOMAIN, "Variable [%s] is not available", varName);
@@ -873,14 +908,32 @@ int GWEN_DB_ReadFromFastBuffer(GWEN_DB_NODE *n,
           if (*p=='{') {
             GWEN_DB_NODE *newGr;
 
+            if (level>=256 || _dbNodeDepth(n)>=256) {
+              DBG_ERROR(GWEN_LOGDOMAIN, "DB group nesting depth exceeds maximum (256)");
+              GWEN_Buffer_free(tbuf);
+              GWEN_Buffer_free(lbuf);
+              return GWEN_ERROR_BAD_DATA;
+            }
             /* found start of group */
             *p1end=0;
+            if (_dbNameHasPathSep((const char *)p1begin)) {
+              DBG_ERROR(GWEN_LOGDOMAIN, "Invalid path separator in DB group name");
+              GWEN_Buffer_free(tbuf);
+              GWEN_Buffer_free(lbuf);
+              return GWEN_ERROR_BAD_DATA;
+            }
             rv=GWEN_DB_UnescapeToBufferTolerant((const char *)p1begin, tbuf);
             if (rv<0) {
               DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
               GWEN_Buffer_free(tbuf);
               GWEN_Buffer_free(lbuf);
               return rv;
+            }
+            if (_dbNameHasPathSep(GWEN_Buffer_GetStart(tbuf))) {
+              DBG_ERROR(GWEN_LOGDOMAIN, "Invalid path separator in unescaped DB group name");
+              GWEN_Buffer_free(tbuf);
+              GWEN_Buffer_free(lbuf);
+              return GWEN_ERROR_BAD_DATA;
             }
             newGr=GWEN_DB_GetGroup(n, dbflags, GWEN_Buffer_GetStart(tbuf));
             if (newGr==NULL) {
@@ -1043,10 +1096,19 @@ int GWEN_DB_ReadFromString(GWEN_DB_NODE *n,
   GWEN_SYNCIO *sio;
   int rv;
 
-  if (len==0)
-    len=strlen(str);
+  if (!n || !str || len<0)
+    return GWEN_ERROR_INVALID;
+
+  if (len==0) {
+    size_t slen=strlen(str);
+    if (slen>(size_t)INT_MAX)
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    len=(int)slen;
+  }
 
   sio=GWEN_SyncIo_Memory_fromBuffer((const uint8_t *) str, len);
+  if (!sio)
+    return GWEN_ERROR_MEMORY_FULL;
   rv=GWEN_DB_ReadFromIo(n, sio, dbflags);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);

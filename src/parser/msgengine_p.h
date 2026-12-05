@@ -194,7 +194,8 @@ struct GWEN_MSGENGINE_TRUSTEDDATA {
   char *description;
   unsigned int trustLevel;
   char *replacement;
-  unsigned int positions[GWEN_MSGENGINE_TRUSTEDDATA_MAXPOS];
+  unsigned int *positions;
+  unsigned int posCapacity;
   unsigned int posCount;
   unsigned int posPointer;
 };
