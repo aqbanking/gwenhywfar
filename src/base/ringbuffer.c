@@ -43,10 +43,15 @@ GWEN_RINGBUFFER *GWEN_RingBuffer_new(unsigned int size)
 {
   GWEN_RINGBUFFER *rb;
 
-  assert(size);
+  if (size==0)
+    return NULL;
   GWEN_NEW_OBJECT(GWEN_RINGBUFFER, rb);
-  DBG_MEM_INC("GWEN_RINGBUFFER", 0);
   rb->ptr=(char *)malloc(size);
+  if (rb->ptr==NULL) {
+    GWEN_FREE_OBJECT(rb);
+    return NULL;
+  }
+  DBG_MEM_INC("GWEN_RINGBUFFER", 0);
   rb->bufferSize=size;
   return rb;
 }
@@ -155,9 +160,7 @@ void GWEN_RingBuffer_SkipBytesRead(GWEN_RINGBUFFER *rb,
     DBG_ERROR(GWEN_LOGDOMAIN, "Asked to skip more bytes than available");
     abort();
   }
-  rb->readPos+=psize;
-  if (rb->readPos>=rb->bufferSize)
-    rb->readPos=0;
+  rb->readPos=(uint32_t)(((uint64_t)rb->readPos+(uint64_t)psize)%rb->bufferSize);
   rb->bytesUsed-=psize;
   rb->throughput+=psize;
 }
@@ -174,9 +177,7 @@ void GWEN_RingBuffer_SkipBytesWrite(GWEN_RINGBUFFER *rb,
     abort();
   }
 
-  rb->writePos+=psize;
-  if (rb->writePos>=rb->bufferSize)
-    rb->writePos=0;
+  rb->writePos=(uint32_t)(((uint64_t)rb->writePos+(uint64_t)psize)%rb->bufferSize);
   rb->bytesUsed+=psize;
   if (rb->bytesUsed>rb->maxBytesUsed)
     rb->maxBytesUsed=rb->bytesUsed;

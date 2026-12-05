@@ -1061,7 +1061,7 @@ int GWEN_DB_SetCharValueFromInt(GWEN_DB_NODE *n,
   else
     GWEN_DB_Node_Append(nn, nv);
   DBG_VERBOUS(GWEN_LOGDOMAIN,
-              "Added char value \"%s\" to variable \"%s\"", val, path);
+              "Added char value \"%d\" to variable \"%s\"", val, path);
 
   return 0;
 }
@@ -1088,21 +1088,23 @@ int GWEN_DB_AddCharValue(GWEN_DB_NODE *n,
   }
 
   if (check) {
-    nv=GWEN_DB_GetFirstValue(n);
-    if (nv && nv->typ==GWEN_DB_NodeType_ValueChar) {
-      int res;
+    nv=GWEN_DB_GetFirstValue(nn);
+    while (nv) {
+      if (nv->typ==GWEN_DB_NodeType_ValueChar && nv->data.dataChar) {
+        int res;
 
-      assert(nv->data.dataChar);
-      if (senseCase)
-        res=strcasecmp(nv->data.dataChar, val)==0;
-      else
-        res=strcmp(nv->data.dataChar, val)==0;
-      if (res) {
-        DBG_DEBUG(GWEN_LOGDOMAIN,
-                  "Value \"%s\" of var \"%s\" already exists",
-                  val, path);
-        return 1;
+        if (senseCase)
+          res=strcmp(nv->data.dataChar, val)==0;
+        else
+          res=strcasecmp(nv->data.dataChar, val)==0;
+        if (res) {
+          DBG_DEBUG(GWEN_LOGDOMAIN,
+                    "Value \"%s\" of var \"%s\" already exists",
+                    val, path);
+          return 1;
+        }
       }
+      nv=GWEN_DB_GetNextValue(nv);
     }
   } /* if check */
 
@@ -1134,23 +1136,25 @@ int GWEN_DB_RemoveCharValue(GWEN_DB_NODE *n,
     return -1;
   }
 
-  nv=GWEN_DB_GetFirstValue(n);
-  if (nv && nv->typ==GWEN_DB_NodeType_ValueChar) {
-    int res;
+  nv=GWEN_DB_GetFirstValue(nn);
+  while (nv) {
+    if (nv->typ==GWEN_DB_NodeType_ValueChar && nv->data.dataChar) {
+      int res;
 
-    assert(nv->data.dataChar);
-    if (senseCase)
-      res=strcasecmp(nv->data.dataChar, val)==0;
-    else
-      res=strcmp(nv->data.dataChar, val)==0;
-    if (res) {
-      DBG_DEBUG(GWEN_LOGDOMAIN,
-                "Value \"%s\" of var \"%s\" already exists",
-                val, path);
-      GWEN_DB_Node_Unlink(nv);
-      GWEN_DB_Node_free(nv);
-      return 0;
+      if (senseCase)
+        res=strcmp(nv->data.dataChar, val)==0;
+      else
+        res=strcasecmp(nv->data.dataChar, val)==0;
+      if (res) {
+        DBG_DEBUG(GWEN_LOGDOMAIN,
+                  "Removing value \"%s\" of var \"%s\"",
+                  val, path);
+        GWEN_DB_Node_Unlink(nv);
+        GWEN_DB_Node_free(nv);
+        return 0;
+      }
     }
+    nv=GWEN_DB_GetNextValue(nv);
   }
 
   return 1;
@@ -1438,18 +1442,23 @@ void GWEN_DB_Dump(GWEN_DB_NODE *n, int insert)
       fprintf(stderr, "Value : %d (int)\n", n->data.dataInt);
       break;
     case GWEN_DB_NodeType_ValueBin: {
-      char *buffer;
-
-      buffer=(char *)GWEN_Memory_malloc((n->dataSize*2)+1);
-      assert(buffer);
-      if (GWEN_Text_ToHex(n->data.dataBin, n->dataSize,
-                          buffer, (n->dataSize*2)+1)==0) {
-        fprintf(stderr, "Value : %d bytes (bin)\n", n->dataSize);
+      if (n->dataSize>(((unsigned int)-1)-1U)/2U) {
+        fprintf(stderr, "Value : %u bytes (bin)\n", n->dataSize);
       }
       else {
-        fprintf(stderr, "Value : %s (bin)\n", buffer);
+        char *buffer;
+
+        buffer=(char *)GWEN_Memory_malloc((n->dataSize*2)+1);
+        if (buffer==NULL || GWEN_Text_ToHex(n->data.dataBin, n->dataSize,
+                                            buffer, (n->dataSize*2)+1)==0) {
+          fprintf(stderr, "Value : %u bytes (bin)\n", n->dataSize);
+        }
+        else {
+          fprintf(stderr, "Value : %s (bin)\n", buffer);
+        }
+        if (buffer)
+          GWEN_Memory_dealloc(buffer);
       }
-      GWEN_Memory_dealloc(buffer);
       break;
     }
     case GWEN_DB_NodeType_ValuePtr:
@@ -1655,7 +1664,7 @@ int GWEN_DB_IsValue(const GWEN_DB_NODE *n)
 {
   assert(n);
   return (n->typ>=GWEN_DB_NodeType_ValueChar &&
-          n->typ>=GWEN_DB_NodeType_ValueLast);
+          n->typ<GWEN_DB_NodeType_ValueLast);
 }
 
 

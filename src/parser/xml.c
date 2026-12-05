@@ -652,6 +652,7 @@ int GWEN_XMLNode_ExpandProperties(const GWEN_XMLNODE *n, GWEN_DB_NODE *dbVars)
 		    (sp->name)?(sp->name):"<no name>",
 		    (sp->value)?(sp->value):"<no value>",
 		    rv);
+	  GWEN_Buffer_free(tmpBuf);
 	  return rv;
 	}
 	GWEN_Memory_dealloc(sp->value);
@@ -744,7 +745,7 @@ GWEN_XMLNODE *GWEN_XMLNode_FindTag(const GWEN_XMLNODE *n,
                                    const char *pvalue)
 {
   while (n) {
-    if (-1!=GWEN_Text_ComparePattern(n->data, tname, 0)) {
+    if (n->data && tname && -1!=GWEN_Text_ComparePattern(n->data, tname, 0)) {
       if (pname) {
         const char *p;
 
@@ -1443,20 +1444,28 @@ const char *GWEN_XML_FindNameSpaceByPrefix(GWEN_STRINGLIST2 *sl,
                                            const char *s)
 {
   GWEN_STRINGLIST2_ITERATOR *it;
+  size_t sLen;
+
+  if (sl==NULL)
+    return 0;
+  sLen=s?strlen(s):0;
 
   it=GWEN_StringList2_First(sl);
   if (it) {
     const char *t;
 
     t=GWEN_StringList2Iterator_Data(it);
-    assert(t);
     while (t) {
       const char *p;
 
       p=strchr(t, ':');
-      assert(p);
-      if ((s==0 && p==t) || (s && strncasecmp(t, s, p-t)==0))
-        return t;
+      if (p) {
+        if ((s==0 && p==t) ||
+            (s && sLen==(size_t)(p-t) && strncasecmp(t, s, sLen)==0)) {
+          GWEN_StringList2Iterator_free(it);
+          return t;
+        }
+      }
       t=GWEN_StringList2Iterator_Next(it);
     } /* while */
     GWEN_StringList2Iterator_free(it);
@@ -1471,21 +1480,24 @@ const char *GWEN_XML_FindNameSpaceByName(GWEN_STRINGLIST2 *sl,
 {
   GWEN_STRINGLIST2_ITERATOR *it;
 
+  if (sl==NULL || s==NULL)
+    return 0;
+
   it=GWEN_StringList2_First(sl);
   if (it) {
     const char *t;
 
     t=GWEN_StringList2Iterator_Data(it);
-    assert(t);
     while (t) {
       const char *p;
 
       p=strchr(t, ':');
-      assert(p);
-      p++;
-      if (strcasecmp(p, s)==0) {
-        GWEN_StringList2Iterator_free(it);
-        return t;
+      if (p) {
+        p++;
+        if (strcasecmp(p, s)==0) {
+          GWEN_StringList2Iterator_free(it);
+          return t;
+        }
       }
       t=GWEN_StringList2Iterator_Next(it);
     } /* while */

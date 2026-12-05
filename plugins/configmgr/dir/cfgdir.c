@@ -110,7 +110,7 @@ GWEN_CONFIGMGR *GWEN_ConfigMgrDir_new(const char *url)
       /* Does this begin with a slash? If not, we add one, but only if
       this isn't a drive letter (for windows!) */
       if (*s!='/' && *s!='\\'
-          && !(isalpha(s[0]) && s[1] == ':'
+          && !(isalpha((unsigned char)s[0]) && s[1] == ':'
                && (s[2] == '/' || s[2] == '\\'))) {
         GWEN_Buffer_AppendString(nbuf, GWEN_DIR_SEPARATOR_S);
       }
@@ -192,6 +192,7 @@ int GWEN_ConfigMgrDir__GetUniqueId(GWEN_CONFIGMGR *cfg,
                             GWEN_PATH_FLAGS_VARIABLE);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_free(nbuf);
     return rv;
   }
 
@@ -281,6 +282,7 @@ int GWEN_ConfigMgrDir__UpdateLastUniqueId(GWEN_CONFIGMGR *cfg,
                             GWEN_PATH_FLAGS_VARIABLE);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_free(nbuf);
     return rv;
   }
 
@@ -360,7 +362,7 @@ void GWEN_ConfigMgrDir_AddGroupDirName(GWEN_CONFIGMGR *cfg,
   GWEN_Text_EscapeToBuffer(groupName, nbuf);
   p=GWEN_Buffer_GetStart(nbuf)+pos;
   while (*p) {
-    *p=tolower(*p);
+    *p=(char)tolower((unsigned char)*p);
     p++;
   }
 
@@ -396,7 +398,7 @@ void GWEN_ConfigMgrDir_AddGroupFileName(GWEN_CONFIGMGR *cfg,
 
   p=GWEN_Buffer_GetStart(nbuf)+pos;
   while (*p) {
-    *p=tolower(*p);
+    *p=(char)tolower((unsigned char)*p);
     p++;
   }
 }

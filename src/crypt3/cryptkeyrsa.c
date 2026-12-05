@@ -18,11 +18,21 @@
 #include <gwenhywfar/misc.h>
 #include <gwenhywfar/debug.h>
 #include <gwenhywfar/text.h>
+#include <limits.h>
 
 
 
 
 GWEN_INHERIT(GWEN_CRYPT_KEY, GWEN_CRYPT_KEY_RSA)
+
+
+static void _rsaWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
 
 
 
@@ -113,8 +123,11 @@ int GWEN_Crypt_KeyRsa_GeneratePair(unsigned int nbytes, int use65537e,
   GWEN_CRYPT_KEY *pubKey=NULL;
   GWEN_CRYPT_KEY *secretKey=NULL;
 
+  if (nbytes==0 || nbytes>(unsigned int)(INT_MAX/8)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid RSA key size (%u bytes)", nbytes);
+    return GWEN_ERROR_INVALID;
+  }
   nbits=nbytes*8;
-  assert(nbits>0);
   snprintf(numbuf, sizeof(numbuf)-1, "%d", nbits);
   if (use65537e) {
     snprintf(buffer, sizeof(buffer)-1,
@@ -414,6 +427,13 @@ static int GWENHYWFAR_CB GWEN_Crypt_KeyRsa_Verify(GWEN_CRYPT_KEY *k,
     return GWEN_ERROR_BAD_DATA;
   }
 
+  if (gcry_mpi_cmp_ui(mpi_sigin1, 0)<0 || gcry_mpi_cmp(mpi_sigin1, xk->modulus)>=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Signature out of range");
+    gcry_mpi_release(mpi_sigin1);
+    gcry_mpi_release(mpi_in);
+    return GWEN_ERROR_VERIFY;
+  }
+
   /* create signature */
   mpi_sigout=gcry_mpi_new(GWEN_Crypt_Key_GetKeySize(k));
   gcry_mpi_powm(mpi_sigout, mpi_sigin1, xk->pubExponent, xk->modulus);
@@ -614,6 +634,8 @@ static int GWEN_Crypt_KeyRsa__WriteMpi(GWEN_DB_NODE *db, const char *dbName, con
   GWEN_DB_SetBinValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS,
                       dbName,
                       buf, nbytes);
+  if (buf && nbytes)
+    _rsaWipeMem(buf, nbytes);
   gcry_free(buf);
 
   return 0;
@@ -893,12 +915,13 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeyRsa_fromModExp(unsigned int nbytes,
                       "e",
                       pExponent, lExponent);
 
+  GWEN_DB_ModifyBranchFlagsDown(dbKey, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
+
   /* create key from DB */
   key=GWEN_Crypt_KeyRsa_fromDb(dbKey);
   if (key==NULL) {
     DBG_INFO(GWEN_LOGDOMAIN,
              "Internal error: Bad RSA key group");
-    GWEN_DB_Dump(dbKey, 2);
     GWEN_DB_Group_free(dbKey);
     return NULL;
   }
@@ -952,12 +975,13 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeyRsa_fromModPrivExp(unsigned int nbytes,
                       "d",
                       pPrivExponent, lPrivExponent);
 
+  GWEN_DB_ModifyBranchFlagsDown(dbKey, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
+
   /* create key from DB */
   key=GWEN_Crypt_KeyRsa_fromDb(dbKey);
   if (key==NULL) {
     DBG_INFO(GWEN_LOGDOMAIN,
              "Internal error: Bad RSA key group");
-    GWEN_DB_Dump(dbKey, 2);
     GWEN_DB_Group_free(dbKey);
     return NULL;
   }
@@ -981,6 +1005,7 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeyRsa_dup(const GWEN_CRYPT_KEY *k)
 
   dbKey=GWEN_DB_Group_new("dbKey");
   rv=GWEN_Crypt_KeyRsa_toDb(k, dbKey, xk->pub);
+  GWEN_DB_ModifyBranchFlagsDown(dbKey, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     GWEN_DB_Group_free(dbKey);
@@ -991,6 +1016,7 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeyRsa_dup(const GWEN_CRYPT_KEY *k)
   GWEN_DB_Group_free(dbKey);
   if (nk==NULL) {
     DBG_INFO(GWEN_LOGDOMAIN, "Could not create key");
+    return NULL;
   }
 
   GWEN_Crypt_KeyRsa_SetFlags(nk, xk->flags);
