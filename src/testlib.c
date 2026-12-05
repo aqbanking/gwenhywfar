@@ -859,6 +859,39 @@ static int check_core_sio_crypto_gui_security(void)
     GWEN_SyncIo_free(tlsIo);
   }
 
+  /* 15. GWEN_DB_ReadFromString must reject empty/whitespace/NUL/slash-only group names & stray '}' */
+  {
+    static const char * const badDbs[]={
+      "{\n}\n",
+      "  {\n}\n",
+      "&20 {\n}\n",
+      "&09 {\n}\n",
+      "&00 {\n}\n",
+      "&20&09 {\n}\n",
+      "a&00b {\n}\n",
+      "/// {\n}\n",
+      "}\n"
+    };
+    size_t idx;
+    GWEN_DB_NODE *dbOk;
+    const char *okDb="g {\n  char x=\"ok\"\n}\n";
+
+    for (idx=0; idx<sizeof(badDbs)/sizeof(badDbs[0]); idx++) {
+      GWEN_DB_NODE *dbBad;
+
+      dbBad=GWEN_DB_Group_new("root");
+      ASSERT(dbBad!=NULL);
+      ASSERT(GWEN_DB_ReadFromString(dbBad, badDbs[idx], (int)strlen(badDbs[idx]), GWEN_DB_FLAGS_DEFAULT)<0);
+      GWEN_DB_Group_free(dbBad);
+    }
+
+    dbOk=GWEN_DB_Group_new("root");
+    ASSERT(dbOk!=NULL);
+    ASSERT(GWEN_DB_ReadFromString(dbOk, okDb, (int)strlen(okDb), GWEN_DB_FLAGS_DEFAULT)==0);
+    ASSERT(strcmp(GWEN_DB_GetCharValue(dbOk, "g/x", 0, ""), "ok")==0);
+    GWEN_DB_Group_free(dbOk);
+  }
+
   return 0;
 }
 
