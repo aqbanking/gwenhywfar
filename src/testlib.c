@@ -268,6 +268,9 @@ static int check_xml_and_time_bounds(void)
   const char nulEndTagXml[]="<doc></d\0oc>";
   const char nulEndWsXml[]="<doc></doc \0>";
   const char nulAttrWsXml[]="<doc \0a=\"1\"/>";
+  const char nulDeclXml[]="<!\0doc>";
+  const char nulDeclDashXml[]="<!-\0doc>";
+  const char nulPiXml[]="<?xml?\0>";
   const char emptyEncXml[]="<?xml version=\"1.0\" encoding=\"\"?><doc/>";
   const char bareEncXml[]="<?xml version=\"1.0\" encoding?><doc/>";
   const char nsXml[]="<root><:bare :attr=\"1\"/><ns:tag ns:attr=\"2\"/></root>";
@@ -293,6 +296,12 @@ static int check_xml_and_time_bounds(void)
   doc=GWEN_XMLNode_fromString(nulEndWsXml, (int)(sizeof(nulEndWsXml)-1), GWEN_XML_FLAGS_DEFAULT);
   ASSERT(doc==NULL);
   doc=GWEN_XMLNode_fromString(nulAttrWsXml, (int)(sizeof(nulAttrWsXml)-1), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+  doc=GWEN_XMLNode_fromString(nulDeclXml, (int)(sizeof(nulDeclXml)-1), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+  doc=GWEN_XMLNode_fromString(nulDeclDashXml, (int)(sizeof(nulDeclDashXml)-1), GWEN_XML_FLAGS_DEFAULT);
+  ASSERT(doc==NULL);
+  doc=GWEN_XMLNode_fromString(nulPiXml, (int)(sizeof(nulPiXml)-1), GWEN_XML_FLAGS_DEFAULT);
   ASSERT(doc==NULL);
 
   /* GWEN_XMLNode_fromString must reject NULL / negative / empty input safely and parse valid XML */

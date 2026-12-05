@@ -817,6 +817,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
       return chr;
     }
     uc=(unsigned char) chr;
+    if (uc==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML declaration");
+      return GWEN_ERROR_BAD_DATA;
+    }
     if (uc=='-') {
       fb->bufferReadPos++;
       GWEN_FASTBUFFER_PEEKBYTE(fb, chr);
@@ -824,6 +828,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
         return chr;
       }
       uc=(unsigned char) chr;
+      if (uc==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML declaration");
+        return GWEN_ERROR_BAD_DATA;
+      }
       if (uc=='-') {
         GWEN_BUFFER *cbuf;
 
@@ -906,6 +914,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
           return chr;
         }
         uc=(unsigned char) chr;
+        if (uc==0) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML tag name");
+          return GWEN_ERROR_BAD_DATA;
+        }
         if (uc=='>') {
           fb->bufferReadPos++;
           break;
