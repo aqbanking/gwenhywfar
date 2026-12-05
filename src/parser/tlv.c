@@ -206,7 +206,7 @@ GWEN_TLV *GWEN_TLV_fromBuffer(GWEN_BUFFER *mbuf, int isBerTlv)
         j=(unsigned char)(p[pos]);
       } /* 0x81 */
       else if (j==0x82) {
-        if (pos+1>=size) {
+        if (size-pos<=2) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
           return 0;
         }
@@ -223,7 +223,7 @@ GWEN_TLV *GWEN_TLV_fromBuffer(GWEN_BUFFER *mbuf, int isBerTlv)
   }
   else {
     if (j==255) {
-      if (pos+2>=size) {
+      if (size-pos<=2) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
         return 0;
       }
@@ -236,26 +236,30 @@ GWEN_TLV *GWEN_TLV_fromBuffer(GWEN_BUFFER *mbuf, int isBerTlv)
   pos++;
   tagLength=j;
   tagData=p+pos;
-  GWEN_Buffer_IncrementPos(mbuf, pos);
 
   DBG_DEBUG(GWEN_LOGDOMAIN, "Tag: %02x (%d bytes)", tagType, tagLength);
-  if (pos+j>size) {
+  if (pos>size || j>size-pos) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
     return 0;
   }
 
   tlv=GWEN_TLV_new();
-  assert(tlv);
+  if (tlv==NULL)
+    return 0;
   tlv->isBerTlv=isBerTlv;
   tlv->tagMode=tagMode;
   tlv->tagType=tagType;
   tlv->tagLength=tagLength;
   if (tagLength) {
     tlv->tagData=(void *)malloc(tagLength);
+    if (tlv->tagData==NULL) {
+      GWEN_TLV_free(tlv);
+      return 0;
+    }
     memmove(tlv->tagData, tagData, tagLength);
   }
 
-  GWEN_Buffer_IncrementPos(mbuf, tagLength);
+  GWEN_Buffer_IncrementPos(mbuf, pos+tagLength);
   tlv->tagSize=GWEN_Buffer_GetPos(mbuf)-startPos;
   return tlv;
 }
@@ -377,7 +381,7 @@ int GWEN_TLV_ReadHeader(GWEN_TLV *tlv, const uint8_t *p, uint32_t size, int isBe
       pos++;
       if (pos>=size) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
-        return 0;
+        return GWEN_ERROR_BAD_DATA;
       }
       j=(unsigned char)(p[pos]);
     }
@@ -403,46 +407,46 @@ int GWEN_TLV_ReadHeader(GWEN_TLV *tlv, const uint8_t *p, uint32_t size, int isBe
           DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
           return GWEN_ERROR_BAD_DATA;
         }
-        j=(unsigned char)(p[pos]);
+        j=(uint64_t)((unsigned char)(p[pos]));
       } /* 0x81 */
       else if (j==0x82) {
-        if (pos+1>=size) {
+        if (size-pos<=2) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
           return GWEN_ERROR_BAD_DATA;
         }
         pos++;
-        j=((unsigned char)(p[pos]))<<8;
+        j=((uint64_t)((unsigned char)(p[pos])))<<8;
         pos++;
-        j+=(unsigned char)(p[pos]);
+        j+=(uint64_t)((unsigned char)(p[pos]));
       } /* 0x82 */
       else if (j==0x83) {
-        if (pos+2>=size) {
+        if (size-pos<=3) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
           return GWEN_ERROR_BAD_DATA;
         }
         pos++;
-        j=((unsigned char)(p[pos]))<<16;
+        j=((uint64_t)((unsigned char)(p[pos])))<<16;
         pos++;
-        j+=((unsigned char)(p[pos]))<<8;
+        j+=((uint64_t)((unsigned char)(p[pos])))<<8;
         pos++;
-        j+=(unsigned char)(p[pos]);
+        j+=(uint64_t)((unsigned char)(p[pos]));
       } /* 0x83 */
       else if (j==0x84) {
-        if (pos+3>=size) {
+        if (size-pos<=4) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
           return GWEN_ERROR_BAD_DATA;
         }
         pos++;
-        j=((unsigned char)(p[pos]))<<24;
+        j=((uint64_t)((unsigned char)(p[pos])))<<24;
         pos++;
-        j+=((unsigned char)(p[pos]))<<16;
+        j+=((uint64_t)((unsigned char)(p[pos])))<<16;
         pos++;
-        j+=((unsigned char)(p[pos]))<<8;
+        j+=((uint64_t)((unsigned char)(p[pos])))<<8;
         pos++;
-        j+=(unsigned char)(p[pos]);
+        j+=(uint64_t)((unsigned char)(p[pos]));
       } /* 0x84 */
       else if (j==0x85) {
-        if (pos+4>=size) {
+        if (size-pos<=5) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
           return GWEN_ERROR_BAD_DATA;
         }
@@ -455,7 +459,7 @@ int GWEN_TLV_ReadHeader(GWEN_TLV *tlv, const uint8_t *p, uint32_t size, int isBe
         pos++;
         j+=((uint64_t)((unsigned char)(p[pos])))<<8;
         pos++;
-        j+=(unsigned char)(p[pos]);
+        j+=(uint64_t)((unsigned char)(p[pos]));
       } /* 0x85 */
       else {
         DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected tag length modifier %02x at %d", (int) j, pos);
@@ -465,27 +469,31 @@ int GWEN_TLV_ReadHeader(GWEN_TLV *tlv, const uint8_t *p, uint32_t size, int isBe
   }
   else {
     if (j==255) {
-      if (pos+2>=size) {
+      if (size-pos<=2) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes");
         return GWEN_ERROR_BAD_DATA;
       }
       pos++;
-      j=((unsigned char)(p[pos]))<<8;
+      j=((uint64_t)((unsigned char)(p[pos])))<<8;
       pos++;
-      j+=(unsigned char)(p[pos]);
+      j+=(uint64_t)((unsigned char)(p[pos]));
     }
   }
   pos++;
+  if (j>(uint64_t)((unsigned int)-1)-(uint64_t)pos) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "TLV tag length overflow");
+    return GWEN_ERROR_BAD_DATA;
+  }
   tagLength=j;
 
-  DBG_DEBUG(GWEN_LOGDOMAIN, "Tag: %02x (%d bytes)", tagType, tagLength);
+  DBG_DEBUG(GWEN_LOGDOMAIN, "Tag: %02x (%u bytes)", tagType, (unsigned int)tagLength);
 
   tlv->isBerTlv=isBerTlv;
   tlv->tagMode=tagMode;
   tlv->tagType=tagType;
-  tlv->tagLength=tagLength;
+  tlv->tagLength=(unsigned int)tagLength;
 
-  tlv->tagSize=pos+tagLength;
+  tlv->tagSize=pos+(unsigned int)tagLength;
   return (int) pos;
 }
 
@@ -582,9 +590,12 @@ static void _writeByteAsHex(uint8_t b, uint8_t *buf)
 }
 
 
-int GWEN_TLV_Buffer_To_DB(GWEN_DB_NODE *dbRecord, GWEN_BUFFER *mbuf, int len)
+#define GWEN_TLV_MAX_DEPTH 64
+
+static int GWEN_TLV__Buffer_To_DB_Depth(GWEN_DB_NODE *dbRecord, GWEN_BUFFER *mbuf, int len, int depth)
 {
-  int tlv_len=0;
+  uint32_t tlv_len=0;
+  uint32_t target_len;
   unsigned int tag_len=0;
   uint32_t data_len;
   uint8_t byte;
@@ -593,9 +604,24 @@ int GWEN_TLV_Buffer_To_DB(GWEN_DB_NODE *dbRecord, GWEN_BUFFER *mbuf, int len)
   uint8_t tag[129];
   GWEN_DB_NODE *dbTLV;
 
+  if (dbRecord==NULL || mbuf==NULL || len<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid arguments for BER-TLV parse");
+    return GWEN_ERROR_INVALID;
+  }
+  if (depth>=GWEN_TLV_MAX_DEPTH) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "BER-TLV nesting depth exceeds maximum (%d)", GWEN_TLV_MAX_DEPTH);
+    return GWEN_ERROR_BAD_DATA;
+  }
+  target_len=(uint32_t)len;
+  if (target_len>GWEN_Buffer_GetBytesLeft(mbuf)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "BER-TLV length (%u) exceeds remaining buffer (%u)",
+              target_len, GWEN_Buffer_GetBytesLeft(mbuf));
+    return GWEN_ERROR_BAD_DATA;
+  }
 
-  while (tlv_len < len) {
+  while (tlv_len < target_len) {
     int rv;
+    uint32_t remaining;
 
     /* read TAG */
     tag_len=0;
@@ -611,59 +637,112 @@ int GWEN_TLV_Buffer_To_DB(GWEN_DB_NODE *dbRecord, GWEN_BUFFER *mbuf, int len)
     tag_len+=2;
     anotherByte=((byte & BER_TLV_TAG_FIRST_BYTE_BYTE_FOLLOWS)==BER_TLV_TAG_FIRST_BYTE_BYTE_FOLLOWS);
     while (anotherByte) {
+      if (tlv_len>=target_len) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Truncated BER-TLV extended tag");
+        return GWEN_ERROR_BAD_DATA;
+      }
       rv=GWEN_Buffer_ReadByte(mbuf);
       if (rv<0) {
-	DBG_ERROR(GWEN_LOGDOMAIN, "Truncated BER-TLV tag");
-	return GWEN_ERROR_BAD_DATA;
+        DBG_ERROR(GWEN_LOGDOMAIN, "Truncated BER-TLV tag");
+        return GWEN_ERROR_BAD_DATA;
       }
       byte=(uint8_t) rv;
       tlv_len++;
       if ((tag_len+3)>sizeof(tag)) {
-	DBG_ERROR(GWEN_LOGDOMAIN, "BER-TLV tag too long");
-	return GWEN_ERROR_BAD_DATA;
+        DBG_ERROR(GWEN_LOGDOMAIN, "BER-TLV tag too long");
+        return GWEN_ERROR_BAD_DATA;
       }
       _writeByteAsHex(byte, &tag[tag_len]);
       tag_len+=2;
       anotherByte=byte>127;
     }
     dbTLV=GWEN_DB_Group_new((const char*) tag);
+    if (dbTLV==NULL)
+      return GWEN_ERROR_MEMORY_FULL;
 
     /* read LENGTH */
-    byte=GWEN_Buffer_ReadByte(mbuf);
+    if (tlv_len>=target_len) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Truncated BER-TLV length");
+      GWEN_DB_Group_free(dbTLV);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    rv=GWEN_Buffer_ReadByte(mbuf);
+    if (rv<0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Truncated BER-TLV length");
+      GWEN_DB_Group_free(dbTLV);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    byte=(uint8_t) rv;
     tlv_len++;
-    if (byte>=0x81) {
-      uint8_t numLengthBytes=byte-128;
+    if (byte>=0x80) {
+      uint8_t numLengthBytes=(uint8_t)(byte-128);
 
-      assert(byte!=0xFF);
+      if (byte==0x80 || byte==0xFF || numLengthBytes==0 || numLengthBytes>4) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Invalid BER-TLV length byte 0x%02x", byte);
+        GWEN_DB_Group_free(dbTLV);
+        return GWEN_ERROR_BAD_DATA;
+      }
+      if ((uint32_t)numLengthBytes>(target_len-tlv_len)) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Truncated BER-TLV multi-byte length");
+        GWEN_DB_Group_free(dbTLV);
+        return GWEN_ERROR_BAD_DATA;
+      }
       data_len=0;
       while (numLengthBytes--) {
-        byte=GWEN_Buffer_ReadByte(mbuf);
+        rv=GWEN_Buffer_ReadByte(mbuf);
+        if (rv<0) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Truncated BER-TLV length bytes");
+          GWEN_DB_Group_free(dbTLV);
+          return GWEN_ERROR_BAD_DATA;
+        }
+        byte=(uint8_t) rv;
         tlv_len++;
-        data_len<<=8;
-        data_len+=(uint32_t)byte;
+        data_len=(data_len<<8)+(uint32_t)byte;
       }
     }
     else {
-      data_len=(uint8_t) byte;
+      data_len=(uint32_t) byte;
     }
-    GWEN_DB_SetIntValue(dbTLV, 0, "length", data_len);
+
+    remaining=target_len-tlv_len;
+    if (data_len>remaining || data_len>GWEN_Buffer_GetBytesLeft(mbuf)) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "BER-TLV value length (%u) exceeds remaining bytes (%u)",
+                data_len, remaining);
+      GWEN_DB_Group_free(dbTLV);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    GWEN_DB_SetIntValue(dbTLV, 0, "length", (int)data_len);
 
     /* write VALUE */
     if (isConstructed) {
-      rv=GWEN_TLV_Buffer_To_DB(dbTLV, mbuf, data_len);
+      rv=GWEN_TLV__Buffer_To_DB_Depth(dbTLV, mbuf, (int)data_len, depth+1);
       if (rv<0) {
-	DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+        DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
         GWEN_DB_Group_free(dbTLV);
         return rv;
       }
-      tlv_len+=rv;
+      tlv_len+=(uint32_t)rv;
     }
     else {
       char *buffer;
+      uint32_t hexBufSize;
 
-      buffer=(char *)GWEN_Memory_malloc((data_len*2)+1);
-      assert(buffer);
-      GWEN_Text_ToHex(GWEN_Buffer_GetPosPointer(mbuf), data_len, buffer, data_len*2+1);
+      if (data_len>((((uint32_t)-1)-1U)/2U)) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "BER-TLV value too large for hex conversion");
+        GWEN_DB_Group_free(dbTLV);
+        return GWEN_ERROR_BUFFER_OVERFLOW;
+      }
+      hexBufSize=(data_len*2U)+1U;
+      buffer=(char *)GWEN_Memory_malloc(hexBufSize);
+      if (buffer==NULL) {
+        GWEN_DB_Group_free(dbTLV);
+        return GWEN_ERROR_MEMORY_FULL;
+      }
+      if (GWEN_Text_ToHex(GWEN_Buffer_GetPosPointer(mbuf), data_len, buffer, hexBufSize)==NULL) {
+        GWEN_Memory_dealloc(buffer);
+        GWEN_DB_Group_free(dbTLV);
+        return GWEN_ERROR_GENERIC;
+      }
       GWEN_DB_SetCharValue(dbTLV, 0, "data", buffer);
       GWEN_DB_SetBinValue(dbTLV, 0, "dataBin", GWEN_Buffer_GetPosPointer(mbuf), data_len);
       GWEN_Memory_dealloc(buffer);
@@ -672,8 +751,18 @@ int GWEN_TLV_Buffer_To_DB(GWEN_DB_NODE *dbRecord, GWEN_BUFFER *mbuf, int len)
     }
     GWEN_DB_AddGroup(dbRecord, dbTLV);
   }
-  assert(len==tlv_len);
-  return tlv_len;
+  if (tlv_len!=target_len) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "BER-TLV length mismatch (%u != %u)", tlv_len, target_len);
+    return GWEN_ERROR_BAD_DATA;
+  }
+  return (int)tlv_len;
+}
+
+
+
+int GWEN_TLV_Buffer_To_DB(GWEN_DB_NODE *dbRecord, GWEN_BUFFER *mbuf, int len)
+{
+  return GWEN_TLV__Buffer_To_DB_Depth(dbRecord, mbuf, len, 0);
 }
 
 
@@ -687,11 +776,15 @@ uint32_t GWEN_TLV_ParseLength(GWEN_BUFFER *mbuf, uint32_t *tag_len_len)
   uint8_t byte;
   uint8_t anotherByte;
 
+  if (tag_len_len)
+    *tag_len_len=0;
+  if (mbuf==NULL)
+    return 0;
+
   /* get first byte */
   rv=GWEN_Buffer_ReadByte(mbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-    abort();
     return 0;
   }
   byte=(uint8_t) rv;
@@ -701,36 +794,43 @@ uint32_t GWEN_TLV_ParseLength(GWEN_BUFFER *mbuf, uint32_t *tag_len_len)
     rv=GWEN_Buffer_ReadByte(mbuf);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-      abort();
       return 0;
     }
     byte=(uint8_t) rv;
     tlv_len++;
     anotherByte= byte > 127;
   }
-  byte = GWEN_Buffer_ReadByte(mbuf);
+  rv = GWEN_Buffer_ReadByte(mbuf);
+  if (rv<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    return 0;
+  }
+  byte=(uint8_t) rv;
   tlv_len++;
   if (byte & 0x80) {
-    uint8_t numLengthBytes= byte-128;
-    assert(byte!=0xFF);
+    uint8_t numLengthBytes=(uint8_t)(byte-128);
+
+    if (byte==0x80 || byte==0xFF || numLengthBytes==0 || numLengthBytes>4) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid BER-TLV length byte 0x%02x", byte);
+      return 0;
+    }
     data_len=0;
     while (numLengthBytes--) {
       rv=GWEN_Buffer_ReadByte(mbuf);
       if (rv<0) {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-        abort();
         return 0;
       }
       byte=(uint8_t) rv;
       tlv_len++;
-      data_len<<=8;
-      data_len+=(uint32_t)byte;
+      data_len=(data_len<<8)+(uint32_t)byte;
     }
   }
   else {
-    data_len= (uint8_t) byte;
+    data_len=(uint32_t) byte;
   }
-  *tag_len_len=tlv_len;
+  if (tag_len_len)
+    *tag_len_len=tlv_len;
 
   return data_len;
 }

@@ -83,28 +83,46 @@ GWEN_SIGHEAD *GWEN_SigHead_fromBuffer(const uint8_t *p, uint32_t l)
       if (subtagLen && subtagPtr) {
         switch (GWEN_Tag16_GetTagType(subtag)) {
         case GWEN_SIGHEAD_TLV_KEYNAME:
-          sh->keyName=(char *)malloc(subtagLen+1);
+          free(sh->keyName);
+          sh->keyName=(char *)malloc((size_t)subtagLen+1);
+          if (sh->keyName==NULL) {
+            GWEN_Tag16_free(subtag);
+            GWEN_SigHead_free(sh);
+            return NULL;
+          }
           memmove(sh->keyName, subtagPtr, subtagLen);
           sh->keyName[subtagLen]=0;
           break;
 
         case GWEN_SIGHEAD_TLV_KEYNUM:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            sh->keyNumber=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              sh->keyNumber=i;
+          }
           break;
 
         case GWEN_SIGHEAD_TLV_KEYVER:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            sh->keyVersion=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              sh->keyVersion=i;
+          }
           break;
 
         case GWEN_SIGHEAD_TLV_DATETIME:
           if (subtagLen<128) {
             char dt[128];
 
-            dt[0]=0;
-            strncpy(dt, (const char *) subtagPtr, sizeof(dt)-1);
-            dt[sizeof(dt)-1]=0;
+            memcpy(dt, subtagPtr, subtagLen);
+            dt[subtagLen]=0;
+            GWEN_Time_free(sh->dateTime);
             sh->dateTime=GWEN_Time_fromUtcString(dt, "YYYYMMDD-hh:mm:ss");
             if (sh->dateTime==NULL) {
               DBG_ERROR(GWEN_LOGDOMAIN, "Bad format of dateTime [%s]", dt);
@@ -122,13 +140,25 @@ GWEN_SIGHEAD *GWEN_SigHead_fromBuffer(const uint8_t *p, uint32_t l)
           break;
 
         case GWEN_SIGHEAD_TLV_SIGPROFILE:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            sh->signatureProfile=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              sh->signatureProfile=i;
+          }
           break;
 
         case GWEN_SIGHEAD_TLV_SIGNUM:
-          if (sscanf(subtagPtr, "%d", &i)==1)
-            sh->signatureNumber=i;
+          if (subtagLen<32) {
+            char nbuf[32];
+
+            memcpy(nbuf, subtagPtr, subtagLen);
+            nbuf[subtagLen]=0;
+            if (sscanf(nbuf, "%d", &i)==1)
+              sh->signatureNumber=i;
+          }
           break;
 
         default:
@@ -187,6 +217,8 @@ int GWEN_SigHead_toBuffer(const GWEN_SIGHEAD *sh, GWEN_BUFFER *buf, uint8_t tagT
 
   /* write size */
   l=GWEN_Buffer_GetPos(buf)-pos-2;
+  if (l>0xffffU)
+    return GWEN_ERROR_BUFFER_OVERFLOW;
   p=(uint8_t *)GWEN_Buffer_GetStart(buf)+pos;
   *(p++)=l & 0xff;
   *p=(l>>8) & 0xff;

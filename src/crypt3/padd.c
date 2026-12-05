@@ -82,8 +82,15 @@ int GWEN_Padd_PaddWithISO9796(GWEN_BUFFER *src)
   unsigned char hash[20];
   unsigned char c;
 
+  if (src==NULL)
+    return GWEN_ERROR_INVALID;
   p=(unsigned char *)GWEN_Buffer_GetStart(src);
   l=GWEN_Buffer_GetUsedBytes(src);
+  if (l!=sizeof(hash)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid hash length for ISO9796 (%u != %u)",
+              l, (unsigned int)sizeof(hash));
+    return GWEN_ERROR_INVALID;
+  }
   memmove(hash, p, l);
 
   /* src+src+src */
@@ -149,15 +156,16 @@ int GWEN_Padd_PaddWithIso9796_2(GWEN_BUFFER *buf, int dstSize)
 {
   unsigned int diff;
   char *p;
-  int i;
+  unsigned int i;
 
-  if ((unsigned int)dstSize<GWEN_Buffer_GetUsedBytes(buf)+12) {
+  if (buf==NULL || dstSize<12 || GWEN_Buffer_GetUsedBytes(buf)>(uint32_t)dstSize-12U) {
     /*DBG_ERROR(GWEN_LOGDOMAIN, "Buffer contains too much data");*/
     return GWEN_ERROR_INVALID;
   }
 
   /* add trailer */
-  GWEN_Buffer_AppendByte(buf, 0xbc);
+  if (GWEN_Buffer_AppendByte(buf, 0xbc)<0)
+    return GWEN_ERROR_GENERIC;
 
   /* reset position to 0 */
   GWEN_Buffer_Rewind(buf);
@@ -195,12 +203,17 @@ int GWEN_Padd_PaddWithIso9796_2(GWEN_BUFFER *buf, int dstSize)
 
 int GWEN_Padd_UnpaddWithIso9796_2(GWEN_BUFFER *buf)
 {
+  uint32_t usedBytes;
   uint32_t l;
   uint32_t realSize;
   const uint8_t *p;
+  int rv;
 
-  l=GWEN_Buffer_GetUsedBytes(buf);
-  if (l<11) {
+  if (buf==NULL)
+    return GWEN_ERROR_INVALID;
+
+  usedBytes=GWEN_Buffer_GetUsedBytes(buf);
+  if (usedBytes<11) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Buffer contains too few bytes");
     return GWEN_ERROR_INVALID;
   }
@@ -210,19 +223,30 @@ int GWEN_Padd_UnpaddWithIso9796_2(GWEN_BUFFER *buf)
     DBG_ERROR(GWEN_LOGDOMAIN, "First byte is not a 0x60");
     return GWEN_ERROR_BAD_DATA;
   }
-  p++;
-  l=0;
-  while (*p==0x00) {
-    l++;
-    p++;
-  }
-  if (*p!=0x01) {
-    /*DBG_ERROR(GWEN_LOGDOMAIN, "First byte after padding is not a 0x01");*/
+  if (p[usedBytes-1]!=0xbc) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Last byte is not 0xbc");
     return GWEN_ERROR_BAD_DATA;
   }
 
-  realSize=GWEN_Buffer_GetUsedBytes(buf)-11-l;
-  GWEN_Buffer_Crop(buf, 10+l, realSize);
+  l=0;
+  while ((1U+l)<usedBytes && p[1U+l]==0x00) {
+    l++;
+  }
+  if ((1U+l)>=usedBytes || p[1U+l]!=0x01) {
+    /*DBG_ERROR(GWEN_LOGDOMAIN, "First byte after padding is not a 0x01");*/
+    return GWEN_ERROR_BAD_DATA;
+  }
+  if (l>usedBytes-11U) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "ISO9796-2 padding exceeds buffer bounds");
+    return GWEN_ERROR_BAD_DATA;
+  }
+
+  realSize=usedBytes-11U-l;
+  rv=GWEN_Buffer_Crop(buf, 10U+l, realSize);
+  if (rv<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Could not crop ISO9796-2 buffer (%d)", rv);
+    return rv;
+  }
 
   return 0;
 }
@@ -234,9 +258,15 @@ int GWEN_Padd_PaddWithAnsiX9_23ToMultipleOf(GWEN_BUFFER *src, int y)
   unsigned char paddLength;
   unsigned int i;
 
-  paddLength=y-(GWEN_Buffer_GetUsedBytes(src) % y);
-  for (i=0; i<paddLength; i++)
-    GWEN_Buffer_AppendByte(src, paddLength);
+  if (src==NULL || y<=0 || y>255) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid ANSI X9.23 padding block size (%d)", y);
+    return GWEN_ERROR_INVALID;
+  }
+  paddLength=(unsigned char)((unsigned int)y-(GWEN_Buffer_GetUsedBytes(src) % (unsigned int)y));
+  for (i=0; i<paddLength; i++) {
+    if (GWEN_Buffer_AppendByte(src, paddLength)<0)
+      return GWEN_ERROR_GENERIC;
+  }
   return 0;
 }
 
@@ -244,25 +274,34 @@ int GWEN_Padd_PaddWithAnsiX9_23ToMultipleOf(GWEN_BUFFER *src, int y)
 
 int GWEN_Padd_UnpaddWithAnsiX9_23FromMultipleOf(GWEN_BUFFER *src, int y)
 {
-  const char *p;
-  unsigned int lastpos;
+  const uint8_t *p;
+  unsigned int used;
+  unsigned int newSize;
   unsigned char paddLength;
+  int rv;
 
-  lastpos=GWEN_Buffer_GetUsedBytes(src);
-  if (lastpos<y) {
+  if (src==NULL || y<=0 || y>255) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid ANSI X9.23 parameters");
+    return -1;
+  }
+
+  used=GWEN_Buffer_GetUsedBytes(src);
+  if (used<(unsigned int)y) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small");
     return -1;
   }
-  lastpos--;
 
-  p=GWEN_Buffer_GetStart(src)+lastpos;
+  p=(const uint8_t *)GWEN_Buffer_GetStart(src)+(used-1U);
   paddLength=*p;
-  if (paddLength<1 || paddLength>y) {
+  if (paddLength<1 || (int)paddLength>y || (unsigned int)paddLength>used) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Invalid padding (%d bytes ?)", paddLength);
     return -1;
   }
-  GWEN_Buffer_Crop(src, 0, GWEN_Buffer_GetUsedBytes(src)-paddLength);
-  GWEN_Buffer_SetPos(src, lastpos-paddLength);
+  newSize=used-(unsigned int)paddLength;
+  rv=GWEN_Buffer_Crop(src, 0, newSize);
+  if (rv<0)
+    return rv;
+  GWEN_Buffer_SetPos(src, newSize);
   return 0;
 }
 
@@ -287,11 +326,11 @@ int GWEN_Padd_PaddWithPkcs1Bt1(GWEN_BUFFER *buf, int dstSize)
   unsigned int diff;
   char *p;
 
-  if ((unsigned int)dstSize<GWEN_Buffer_GetUsedBytes(buf)) {
+  if (buf==NULL || dstSize<11 || GWEN_Buffer_GetUsedBytes(buf)>(uint32_t)dstSize-11U) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Buffer contains too much data");
     return GWEN_ERROR_INVALID;
   }
-  diff=dstSize-GWEN_Buffer_GetUsedBytes(buf);
+  diff=(unsigned int)dstSize-GWEN_Buffer_GetUsedBytes(buf);
   if (diff<11) {
     /* honour minimum padding length for BT 1 of 8 bytes, plus the
      * leading and the trailing zero and the block type identifier */
@@ -327,11 +366,11 @@ int GWEN_Padd_PaddWithPkcs1Bt2(GWEN_BUFFER *buf, int dstSize)
   char *p;
   int i;
 
-  if ((unsigned int)dstSize<GWEN_Buffer_GetUsedBytes(buf)) {
+  if (buf==NULL || dstSize<11 || GWEN_Buffer_GetUsedBytes(buf)>(uint32_t)dstSize-11U) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Buffer contains too much data");
     return GWEN_ERROR_INVALID;
   }
-  diff=dstSize-GWEN_Buffer_GetUsedBytes(buf);
+  diff=(unsigned int)dstSize-GWEN_Buffer_GetUsedBytes(buf);
   if (diff<11) {
     /* honour minimum padding length for BT 1 of 8 bytes, plus the
      * leading and the trailing zero and the block type identifier */
@@ -364,28 +403,43 @@ int GWEN_Padd_PaddWithPkcs1Bt2(GWEN_BUFFER *buf, int dstSize)
 
 
 
-int GWEN_Padd__UnpaddWithPkcs1Bt1Or2(GWEN_BUFFER *buf)
+static int GWEN_Padd__UnpaddWithPkcs1Bt(GWEN_BUFFER *buf, uint8_t expectedBt)
 {
-  char *p;
+  const uint8_t *p;
+  uint32_t used;
   uint32_t len;
   uint32_t paddBytes;
+  uint8_t bt;
+  int rv;
 
-  assert(buf);
-  len=GWEN_Buffer_GetUsedBytes(buf);
-  assert(len);
-
-  p=GWEN_Buffer_GetStart(buf);
-  if (*p==0) {
-    p++;
-    len--;
-  }
-  if (len<11) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes left (%d)", len);
+  if (buf==NULL)
+    return GWEN_ERROR_INVALID;
+  used=GWEN_Buffer_GetUsedBytes(buf);
+  if (used==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Empty PKCS#1 buffer");
     return GWEN_ERROR_INVALID;
   }
 
-  if (*p!=0x01 && *p!=0x02) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Unsupported block type %02x", *p);
+  len=used;
+  p=(const uint8_t *)GWEN_Buffer_GetStart(buf);
+  if (*p==0x00) {
+    p++;
+    len--;
+  }
+  if (len<10) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Too few bytes left (%u)", len);
+    return GWEN_ERROR_INVALID;
+  }
+
+  bt=*p;
+  if (expectedBt!=0) {
+    if (bt!=expectedBt) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected PKCS#1 block type 0x%02x (expected 0x%02x)", bt, expectedBt);
+      return GWEN_ERROR_INVALID;
+    }
+  }
+  else if (bt!=0x01 && bt!=0x02) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Unsupported block type %02x", bt);
     return GWEN_ERROR_INVALID;
   }
   p++;
@@ -393,14 +447,18 @@ int GWEN_Padd__UnpaddWithPkcs1Bt1Or2(GWEN_BUFFER *buf)
 
   /* skip padding bytes */
   paddBytes=0;
-  while (*p!=0x00 && len) {
+  while (len>0 && *p!=0x00) {
+    if (bt==0x01 && *p!=0xff) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid PKCS#1 BT1 padding byte 0x%02x", *p);
+      return GWEN_ERROR_INVALID;
+    }
     p++;
     len--;
     paddBytes++;
   }
 
-  if (*p!=0x00) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding");
+  if (len==0 || *p!=0x00) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding (missing 0x00 separator)");
     return GWEN_ERROR_INVALID;
   }
   p++;
@@ -412,23 +470,34 @@ int GWEN_Padd__UnpaddWithPkcs1Bt1Or2(GWEN_BUFFER *buf)
     return GWEN_ERROR_INVALID;
   }
 
-  GWEN_Buffer_Crop(buf, GWEN_Buffer_GetUsedBytes(buf)-len, len);
+  rv=GWEN_Buffer_Crop(buf, used-len, len);
+  if (rv<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Could not crop PKCS#1 buffer (%d)", rv);
+    return rv;
+  }
 
   return 0;
 }
 
 
 
+int GWEN_Padd__UnpaddWithPkcs1Bt1Or2(GWEN_BUFFER *buf)
+{
+  return GWEN_Padd__UnpaddWithPkcs1Bt(buf, 0);
+}
+
+
+
 int GWEN_Padd_UnpaddWithPkcs1Bt1(GWEN_BUFFER *src)
 {
-  return GWEN_Padd__UnpaddWithPkcs1Bt1Or2(src);
+  return GWEN_Padd__UnpaddWithPkcs1Bt(src, 0x01);
 }
 
 
 
 int GWEN_Padd_UnpaddWithPkcs1Bt2(GWEN_BUFFER *src)
 {
-  return GWEN_Padd__UnpaddWithPkcs1Bt1Or2(src);
+  return GWEN_Padd__UnpaddWithPkcs1Bt(src, 0x02);
 }
 
 
@@ -493,7 +562,7 @@ int GWEN_Padd_MGF1(uint8_t *pDestBuffer,
 
 
 int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
-                          GWEN_UNUSED uint32_t lDestBuffer,
+                          uint32_t lDestBuffer,
                           uint32_t nbits,
                           const uint8_t *pHash,
                           uint32_t lHash,
@@ -501,9 +570,10 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
                           GWEN_MDIGEST *md)
 {
   uint32_t emLen;
+  uint32_t digestSize;
   uint8_t *pSalt=NULL;
-  uint8_t *pDB;
-  uint8_t *pDbMask;
+  uint8_t *pDB=NULL;
+  uint8_t *pDbMask=NULL;
   uint32_t x;
   uint32_t i;
   uint8_t *p;
@@ -511,21 +581,47 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
   uint8_t hashMBar[64];
   int numberOfBitsInByte0;
 
-  emLen=nbits/8;
-  if (nbits%8)
+  if (pDestBuffer==NULL || md==NULL || nbits==0 || (lHash>0 && pHash==NULL)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid arguments for PKCS#1 PSS encoding");
+    return GWEN_ERROR_INVALID;
+  }
+
+  digestSize=GWEN_MDigest_GetDigestSize(md);
+  if (digestSize==0 || digestSize>sizeof(hashMBar)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid digest size (%u)", digestSize);
+    return GWEN_ERROR_INVALID;
+  }
+
+  emLen=nbits/8U;
+  if (nbits%8U)
     emLen++;
 
+  if (lDestBuffer<emLen) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Destination buffer too small (%u < %u)", lDestBuffer, emLen);
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
+
   /* adjust emLen because the maximum number of bits in emLen is length of modulus-1 */
-  numberOfBitsInByte0=((nbits-1) & 0x07);
+  numberOfBitsInByte0=(int)((nbits-1U) & 0x07U);
   if (numberOfBitsInByte0==0) {
+    if (emLen==0)
+      return GWEN_ERROR_INVALID;
     *(pDestBuffer++)=0;
     emLen--;
   }
 
+  if (lSalt>(uint32_t)-1-digestSize-2U || emLen<(digestSize+lSalt+2U)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Key too small for PKCS#1 PSS parameters");
+    return GWEN_ERROR_INVALID;
+  }
+
   /* generate salt */
-  pSalt=(uint8_t *) malloc(lSalt);
-  assert(pSalt);
-  GWEN_Crypt_Random(2, pSalt, lSalt);
+  if (lSalt>0) {
+    pSalt=(uint8_t *) malloc(lSalt);
+    if (pSalt==NULL)
+      return GWEN_ERROR_MEMORY_FULL;
+    GWEN_Crypt_Random(2, pSalt, lSalt);
+  }
 
   /* M'=00 00 00 00 00 00 00 00 | HASH(M) | SALT */
   rv=GWEN_MDigest_Begin(md);
@@ -542,18 +638,22 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
     return rv;
   }
 
-  rv=GWEN_MDigest_Update(md, pHash, lHash);
-  if (rv<0) {
-    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-    free(pSalt);
-    return rv;
+  if (lHash>0) {
+    rv=GWEN_MDigest_Update(md, pHash, lHash);
+    if (rv<0) {
+      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      free(pSalt);
+      return rv;
+    }
   }
 
-  rv=GWEN_MDigest_Update(md, pSalt, lSalt);
-  if (rv<0) {
-    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-    free(pSalt);
-    return rv;
+  if (lSalt>0) {
+    rv=GWEN_MDigest_Update(md, pSalt, lSalt);
+    if (rv<0) {
+      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      free(pSalt);
+      return rv;
+    }
   }
 
   rv=GWEN_MDigest_End(md);
@@ -565,24 +665,36 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
   /* hashMBar=HASH(M') */
   memmove(hashMBar,
           GWEN_MDigest_GetDigestPtr(md),
-          GWEN_MDigest_GetDigestSize(md));
+          digestSize);
 
   /* generate DB (PS | '01' | SALT) */
-  x=emLen-GWEN_MDigest_GetDigestSize(md)-lSalt-2;
+  x=emLen-digestSize-lSalt-2U;
   pDB=(uint8_t *)malloc(emLen);
-  assert(pDB);
+  if (pDB==NULL) {
+    free(pSalt);
+    return GWEN_ERROR_MEMORY_FULL;
+  }
   p=pDB;
-  memset(p, 0, x);
-  p+=x;
+  if (x>0) {
+    memset(p, 0, x);
+    p+=x;
+  }
   *(p++)=0x01;
-  memmove(p, pSalt, lSalt);
-  p+=lSalt;
+  if (lSalt>0) {
+    memmove(p, pSalt, lSalt);
+    p+=lSalt;
+  }
 
   /* create DBMask */
-  x=emLen-GWEN_MDigest_GetDigestSize(md)-1;
+  x=emLen-digestSize-1U;
   pDbMask=(uint8_t *)malloc(x);
+  if (pDbMask==NULL) {
+    free(pDB);
+    free(pSalt);
+    return GWEN_ERROR_MEMORY_FULL;
+  }
   rv=GWEN_Padd_MGF1(pDbMask, x,
-                    hashMBar, GWEN_MDigest_GetDigestSize(md),
+                    hashMBar, digestSize,
                     md);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
@@ -598,8 +710,8 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
     *(p++)=pDB[i] ^ pDbMask[i];
 
   /* append hashMBar */
-  memmove(p, hashMBar, GWEN_MDigest_GetDigestSize(md));
-  p+=GWEN_MDigest_GetDigestSize(md);
+  memmove(p, hashMBar, digestSize);
+  p+=digestSize;
   /* append '0xbc' */
   *(p++)=0xbc;
 
@@ -611,7 +723,7 @@ int GWEN_Padd_AddPkcs1Pss(uint8_t *pDestBuffer,
   free(pDB);
   free(pSalt);
 
-  return emLen;
+  return (int)emLen;
 }
 
 
@@ -625,6 +737,7 @@ int GWEN_Padd_VerifyPkcs1Pss(const uint8_t *pSrcBuffer,
                              GWEN_MDIGEST *md)
 {
   uint32_t emLen;
+  uint32_t digestSize;
   const uint8_t *pSalt;
   uint8_t *pDB;
   uint32_t x;
@@ -633,15 +746,38 @@ int GWEN_Padd_VerifyPkcs1Pss(const uint8_t *pSrcBuffer,
   const uint8_t *hashMBar;
   int numberOfBitsInByte0;
 
-  emLen=nbits/8;
-  if (nbits%8)
+  if (pSrcBuffer==NULL || md==NULL || nbits==0 || (lHash>0 && pHash==NULL)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid arguments for PKCS#1 PSS verification");
+    return GWEN_ERROR_INVALID;
+  }
+
+  digestSize=GWEN_MDigest_GetDigestSize(md);
+  if (digestSize==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid digest size");
+    return GWEN_ERROR_INVALID;
+  }
+
+  emLen=nbits/8U;
+  if (nbits%8U)
     emLen++;
 
+  /* check for length of provided data BEFORE reading pSrcBuffer[0] */
+  if (lSrcBuffer<emLen) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding: Provided data too small (is %u, expected %u)",
+              lSrcBuffer, emLen);
+    return GWEN_ERROR_BAD_DATA;
+  }
+
   /* check for leading bits to be zero */
-  numberOfBitsInByte0=((nbits-1) & 0x07);
+  numberOfBitsInByte0=(int)((nbits-1U) & 0x07U);
 
   if (numberOfBitsInByte0==0) {
+    if (pSrcBuffer[0]!=0x00) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding: leading byte must be zero");
+      return GWEN_ERROR_BAD_DATA;
+    }
     pSrcBuffer++;
+    lSrcBuffer--;
     emLen--;
   }
   else {
@@ -652,25 +788,32 @@ int GWEN_Padd_VerifyPkcs1Pss(const uint8_t *pSrcBuffer,
   }
 
   /* check for key length */
-  if (emLen < (GWEN_MDigest_GetDigestSize(md)+lSalt+2)) {
+  if (lSalt>(uint32_t)-1-digestSize-2U || emLen<(digestSize+lSalt+2U)) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding: Key too small for data");
     return GWEN_ERROR_BAD_DATA;
   }
 
-  /* check for length of provided data */
-  if (lSrcBuffer < emLen) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding: Provided data too small (is %d, expected %d)",
-              lSrcBuffer, emLen);
+  if (lSrcBuffer<emLen) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding: Provided data too small after leading-byte check");
+    return GWEN_ERROR_BAD_DATA;
+  }
+
+  /* verify mandatory 0xbc trailer byte per RFC 8017 Section 9.1.2 */
+  if (pSrcBuffer[emLen-1U]!=0xbc) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding: trailing byte is not 0xbc (0x%02x)",
+              pSrcBuffer[emLen-1U]);
     return GWEN_ERROR_BAD_DATA;
   }
 
   /* get DB (PS | '01' | SALT) */
-  x=emLen-GWEN_MDigest_GetDigestSize(md)-1;
+  x=emLen-digestSize-1U;
 
   pDB=(uint8_t *)malloc(x);
+  if (pDB==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
   hashMBar=pSrcBuffer+x;
   rv=GWEN_Padd_MGF1(pDB, x,
-                    hashMBar, GWEN_MDigest_GetDigestSize(md),
+                    hashMBar, digestSize,
                     md);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
@@ -689,7 +832,7 @@ int GWEN_Padd_VerifyPkcs1Pss(const uint8_t *pSrcBuffer,
   /* pDB now contains PS | '01' | SALT */
 
   /* recover salt: skip all '00' and wait for '01' */
-  for (i=0; (i<(x-1) && pDB[i]==0); i++);
+  for (i=0; (i<(x-1U) && pDB[i]==0); i++);
   /* i now points to a byte which is not zero, expect it to be '01' */
   if (pDB[i]!=0x01) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding: byte 0x01 missing before salt");
@@ -700,7 +843,7 @@ int GWEN_Padd_VerifyPkcs1Pss(const uint8_t *pSrcBuffer,
 
   /* check for length of salt */
   if ((x-i)!=lSalt) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding: bad length for salt (is %d, should be %d)",
+    DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding: bad length for salt (is %u, should be %u)",
               x-i, lSalt);
     free(pDB);
     return GWEN_ERROR_BAD_DATA;
@@ -733,11 +876,13 @@ int GWEN_Padd_VerifyPkcs1Pss(const uint8_t *pSrcBuffer,
     }
   }
 
-  rv=GWEN_MDigest_Update(md, pSalt, lSalt);
-  if (rv<0) {
-    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-    free(pDB);
-    return rv;
+  if (lSalt) {
+    rv=GWEN_MDigest_Update(md, pSalt, lSalt);
+    if (rv<0) {
+      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      free(pDB);
+      return rv;
+    }
   }
 
   rv=GWEN_MDigest_End(md);
@@ -748,7 +893,7 @@ int GWEN_Padd_VerifyPkcs1Pss(const uint8_t *pSrcBuffer,
   }
   if (memcmp(hashMBar,
              GWEN_MDigest_GetDigestPtr(md),
-             GWEN_MDigest_GetDigestSize(md))!=0) {
+             digestSize)!=0) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Bad padding: hash does not match");
 
     free(pDB);
@@ -913,11 +1058,18 @@ int GWEN_Padd_PaddWithZkaToMultipleOf(GWEN_BUFFER *src, int y)
   unsigned char paddLength;
   unsigned int i;
 
-  paddLength=y-(GWEN_Buffer_GetUsedBytes(src) % y);
+  if (src==NULL || y<=0 || y>255) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid ZKA padding block size (%d)", y);
+    return GWEN_ERROR_INVALID;
+  }
+  paddLength=(unsigned char)((unsigned int)y-(GWEN_Buffer_GetUsedBytes(src) % (unsigned int)y));
   if (paddLength>0) {
-    GWEN_Buffer_AppendByte(src, 0x80);
-    for (i=1; i<paddLength; i++)
-      GWEN_Buffer_AppendByte(src, 0x0);
+    if (GWEN_Buffer_AppendByte(src, 0x80)<0)
+      return GWEN_ERROR_GENERIC;
+    for (i=1; i<paddLength; i++) {
+      if (GWEN_Buffer_AppendByte(src, 0x0)<0)
+        return GWEN_ERROR_GENERIC;
+    }
   }
   return 0;
 }
@@ -926,40 +1078,51 @@ int GWEN_Padd_PaddWithZkaToMultipleOf(GWEN_BUFFER *src, int y)
 
 int GWEN_Padd_UnpaddWithZkaFromMultipleOf(GWEN_BUFFER *buf, int y)
 {
+  const uint8_t *start;
   const uint8_t *p;
-  unsigned int lastpos;
-  unsigned char paddLength;
-  paddLength=0;
+  unsigned int used;
+  unsigned int paddLength;
+  unsigned int newSize;
+  int rv;
 
-  lastpos=GWEN_Buffer_GetUsedBytes(buf);
-  if (lastpos<y) {
+  if (buf==NULL || y<=0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid ZKA padding parameters");
+    return -1;
+  }
+
+  used=GWEN_Buffer_GetUsedBytes(buf);
+  if (used<(unsigned int)y) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small");
     return -1;
   }
-  lastpos--;
-  p=(const uint8_t *)GWEN_Buffer_GetStart(buf)+lastpos;
 
-  while (*p==0x00) {
+  start=(const uint8_t *)GWEN_Buffer_GetStart(buf);
+  p=start+used;
+  paddLength=0;
+
+  while (p>start && paddLength<(unsigned int)y && *(p-1)==0x00) {
     paddLength++;
     p--;
   }
 
   /* first pad byte must be 0x80 */
-  if (*p==0x80) {
-    paddLength++;
-    p--;
+  if (p==start || *(p-1)!=0x80) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid ZKA padding: missing 0x80 marker (%u zero bytes)", paddLength);
+    return -1;
   }
-  else if (paddLength>0) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid padding, first pad byte has wrong value %xd (%d bytes ?)", *p, paddLength);
+  paddLength++;
+  p--;
+
+  if (paddLength==0 || paddLength>(unsigned int)y || paddLength>used) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid ZKA padding (%u bytes ?)", paddLength);
     return -1;
   }
 
-  if (paddLength<0 || paddLength>y) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid padding (%d bytes ?)", paddLength);
-    return -1;
-  }
-  GWEN_Buffer_Crop(buf, 0, GWEN_Buffer_GetUsedBytes(buf)-paddLength);
-  GWEN_Buffer_SetPos(buf, lastpos-paddLength);
+  newSize=used-paddLength;
+  rv=GWEN_Buffer_Crop(buf, 0, newSize);
+  if (rv<0)
+    return rv;
+  GWEN_Buffer_SetPos(buf, newSize);
   return 0;
 }
 

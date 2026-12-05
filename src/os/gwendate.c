@@ -36,6 +36,8 @@
 
 #include <time.h>
 #include <ctype.h>
+#include <limits.h>
+#include <string.h>
 
 
 
@@ -43,6 +45,9 @@ static const uint8_t daysInMonth[12]= {
   31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
 };
 
+
+#define GWEN_DATE_MIN_JULIAN 1721426
+#define GWEN_DATE_MAX_JULIAN 5373484
 
 static void _writeAsString(GWEN_DATE *gd);
 static GWEN_DATE *_createFromGregorianAndUseGivenString(int y, int m, int d, const char *s);
@@ -64,7 +69,7 @@ GWEN_DATE *_createFromGregorianAndUseGivenString(int y, int m, int d, const char
 {
   GWEN_DATE *gd;
 
-  if (m<1 || m>12 || d<1 || d>31 || y<0) {
+  if (m<1 || m>12 || d<1 || d>31 || y<1 || y>9999) {
     DBG_INFO(GWEN_LOGDOMAIN, "Bad date values (erroneous year=%d, month=%d, day=%d)", y, m, d);
     return NULL;
   }
@@ -99,6 +104,11 @@ GWEN_DATE *_createFromGregorianAndUseGivenString(int y, int m, int d, const char
 void GWEN_Date_setJulian(GWEN_DATE *gd, int julian)
 {
   int l, n, i, j /*, len */;
+
+  if (gd==NULL || julian<GWEN_DATE_MIN_JULIAN || julian>GWEN_DATE_MAX_JULIAN) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Julian date out of valid range (%d)", julian);
+    return;
+  }
 
   l=julian+68569;
   n=(4*l)/146097;
@@ -159,14 +169,32 @@ void _writeAsString(GWEN_DATE *gd)
 
 void GWEN_Date_AddDays(GWEN_DATE *gd, int days)
 {
-  GWEN_Date_setJulian(gd, gd->julian+days);
+  int64_t target;
+
+  if (gd==NULL)
+    return;
+  target=(int64_t)gd->julian+(int64_t)days;
+  if (target<GWEN_DATE_MIN_JULIAN || target>GWEN_DATE_MAX_JULIAN) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Julian date out of valid range");
+    return;
+  }
+  GWEN_Date_setJulian(gd, (int)target);
 }
 
 
 
 void GWEN_Date_SubDays(GWEN_DATE *gd, int days)
 {
-  GWEN_Date_setJulian(gd, gd->julian-days);
+  int64_t target;
+
+  if (gd==NULL)
+    return;
+  target=(int64_t)gd->julian-(int64_t)days;
+  if (target<GWEN_DATE_MIN_JULIAN || target>GWEN_DATE_MAX_JULIAN) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Julian date out of valid range");
+    return;
+  }
+  GWEN_Date_setJulian(gd, (int)target);
 }
 
 
@@ -175,6 +203,10 @@ GWEN_DATE *GWEN_Date_fromJulian(int julian)
 {
   GWEN_DATE *gd;
 
+  if (julian<GWEN_DATE_MIN_JULIAN || julian>GWEN_DATE_MAX_JULIAN) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Julian date out of valid range (%d)", julian);
+    return NULL;
+  }
   GWEN_NEW_OBJECT(GWEN_DATE, gd);
   GWEN_Date_setJulian(gd, julian);
   return gd;
@@ -202,23 +234,19 @@ GWEN_DATE *GWEN_Date_fromLocalTime(time_t t)
 time_t GWEN_Date_toLocalTime(const GWEN_DATE *gd)
 {
   struct tm ti;
-  struct tm *tp;
   time_t tt;
 
-  tt=time(0);
-  tp=localtime(&tt);
-  assert(tp);
-  memmove(&ti, tp, sizeof(ti));
+  if (gd==NULL)
+    return (time_t)-1;
+  memset(&ti, 0, sizeof(ti));
   ti.tm_sec=0;
   ti.tm_min=0;
   ti.tm_hour=0;
   ti.tm_year=gd->year-1900;
   ti.tm_mon=gd->month-1;
   ti.tm_mday=gd->day;
-  ti.tm_yday=0;
-  ti.tm_wday=0;
+  ti.tm_isdst=-1;
   tt=mktime(&ti);
-  assert(tt!=(time_t)-1);
   return tt;
 }
 
@@ -279,9 +307,16 @@ GWEN_DATE *GWEN_Date_fromString(const char *s)
 #if 1
   if (s && strlen(s)>7) {
     int y, m, d;
+    int k;
     GWEN_DATE *result;
     const char *originalPtr;
 
+    for (k=0; k<8; k++) {
+      if (!isdigit((unsigned char)s[k])) {
+        DBG_INFO(GWEN_LOGDOMAIN, "Bad date string [%s]", s);
+        return NULL;
+      }
+    }
     originalPtr=s;
     y=*(s++)-'0';
     y*=10;
@@ -353,7 +388,7 @@ int GWEN_Date_DaysInMonth(const GWEN_DATE *gd)
 
 int _daysInMonth(int month, int year)
 {
-  if (month>12) {
+  if (month<1 || month>12) {
     DBG_INFO(GWEN_LOGDOMAIN, "Bad month %d", month);
     return GWEN_ERROR_GENERIC;
   }
@@ -371,9 +406,12 @@ int GWEN_Date_DaysInYear(const GWEN_DATE *gd)
   GWEN_DATE *gd11;
   int result;
 
-  assert(gd);
+  if (gd==NULL)
+    return 0;
 
   gd11=GWEN_Date_fromGregorian(gd->year, 1, 1);
+  if (gd11==NULL)
+    return 0;
   result=(gd->julian)-(gd11->julian)+1; /* count current day also (e.g. return 1 for Jan 1) */
   GWEN_Date_free(gd11);
 
@@ -500,17 +538,21 @@ GWEN_DATE *GWEN_Date_fromStringWithTemplate(const char *s, const char *tmpl)
       }
       i=0;
       while (*p) {
-        if (!isdigit((int)*p))
+        if (!isdigit((unsigned char)*p))
           break;
         if (*p==*t)
           break;
+        if (i>(INT_MAX-((*p)-'0'))/10) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Integer overflow parsing date string");
+          return 0;
+        }
         i*=10;
         i+=(*p)-'0';
         p++;
       } /* while */
     }
     else {
-      if (isdigit((int)*p))
+      if (isdigit((unsigned char)*p))
         i=(*p)-'0';
       else
         i=-1;
@@ -525,7 +567,7 @@ GWEN_DATE *GWEN_Date_fromStringWithTemplate(const char *s, const char *tmpl)
     else {
       switch (*t) {
       case 'Y':
-        if (i==-1) {
+        if (i==-1 || year>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
@@ -533,7 +575,7 @@ GWEN_DATE *GWEN_Date_fromStringWithTemplate(const char *s, const char *tmpl)
         year+=i;
         break;
       case 'M':
-        if (i==-1) {
+        if (i==-1 || month>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
@@ -541,7 +583,7 @@ GWEN_DATE *GWEN_Date_fromStringWithTemplate(const char *s, const char *tmpl)
         month+=i;
         break;
       case 'D':
-        if (i==-1) {
+        if (i==-1 || day>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
