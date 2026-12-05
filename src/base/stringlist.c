@@ -691,7 +691,9 @@ void GWEN_StringList_RemoveCommonFirstEntries(GWEN_STRINGLIST *sl1, GWEN_STRINGL
     if (!(s1 && *s1 && s2 && *s2 && strcasecmp(s1, s2)==0))
       break;
     GWEN_StringList_RemoveEntry(sl1, se1);
+    GWEN_StringListEntry_free(se1);
     GWEN_StringList_RemoveEntry(sl2, se2);
+    GWEN_StringListEntry_free(se2);
 
     se1=se1Next;
     se2=se2Next;

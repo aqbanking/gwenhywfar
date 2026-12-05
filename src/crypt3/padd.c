@@ -444,11 +444,17 @@ int GWEN_Padd_MGF1(uint8_t *pDestBuffer,
   uint8_t counter[4];
   uint8_t *p;
 
+  if (md==NULL || (lDestBuffer>0 && pDestBuffer==NULL) || (lSeed>0 && pSeed==NULL)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid arguments for MGF1");
+    return GWEN_ERROR_INVALID;
+  }
+
   p=pDestBuffer;
 
   for (i=0; bytesLeft>0; i++) {
     int rv;
     uint32_t l;
+    const uint8_t *digestPtr;
 
     counter[0]= (uint8_t)((i>>24) & 0xff);
     counter[1]= (uint8_t)((i>>16) & 0xff);
@@ -461,10 +467,12 @@ int GWEN_Padd_MGF1(uint8_t *pDestBuffer,
       return rv;
     }
 
-    rv=GWEN_MDigest_Update(md, pSeed, lSeed);
-    if (rv<0) {
-      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-      return rv;
+    if (lSeed>0) {
+      rv=GWEN_MDigest_Update(md, pSeed, lSeed);
+      if (rv<0) {
+        DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+        return rv;
+      }
     }
 
     rv=GWEN_MDigest_Update(md, counter, 4);
@@ -480,9 +488,14 @@ int GWEN_Padd_MGF1(uint8_t *pDestBuffer,
     }
 
     l=GWEN_MDigest_GetDigestSize(md);
+    digestPtr=GWEN_MDigest_GetDigestPtr(md);
+    if (l==0 || digestPtr==NULL) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Digest produced empty output in MGF1");
+      return GWEN_ERROR_GENERIC;
+    }
     if (bytesLeft<l)
       l=bytesLeft;
-    memmove(p, GWEN_MDigest_GetDigestPtr(md), l);
+    memmove(p, digestPtr, l);
     bytesLeft-=l;
     p+=l;
   }
@@ -787,7 +800,11 @@ int GWEN_Padd_ApplyPaddAlgo(const GWEN_CRYPT_PADDALGO *a, GWEN_BUFFER *buf)
   }
 
   bsize=GWEN_Buffer_GetUsedBytes(buf);
-  dstSize=bsize+(chunkSize-1);
+  if (bsize>((uint32_t)-1)-(chunkSize-1U)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too large for padding chunk size");
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
+  dstSize=bsize+(chunkSize-1U);
   dstSize=(dstSize/chunkSize)*chunkSize;
   diff=dstSize-bsize;
 

@@ -97,8 +97,8 @@ GWEN_CRYPT_KEY *GWEN_Crypt_Key_fromDb(GWEN_DB_NODE *db)
   }
 
   keySize=GWEN_DB_GetIntValue(db, "keySize", 0, -1);
-  if (keySize==-1) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Missing keysize");
+  if (keySize<=0 || keySize>4096) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or missing keysize (%d)", keySize);
     return NULL;
   }
 

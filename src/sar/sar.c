@@ -45,6 +45,8 @@
 #include <errno.h>
 #include <string.h>
 
+#define GWEN_SAR_MAX_HEADER_SIZE (16u*1024u*1024u)
+
 
 
 GWEN_SAR *GWEN_Sar_new(void)
@@ -169,6 +171,7 @@ int GWEN_Sar_OpenArchive(GWEN_SAR *sr, const char *aname,
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     sr->archiveSio=NULL;
     sr->openMode=GWEN_Sar_OpenMode_Closed;
+    GWEN_SyncIo_Disconnect(sio);
     GWEN_SyncIo_free(sio);
     return rv;
   }
@@ -477,7 +480,7 @@ int GWEN_Sar_TlvToFileHeader(GWEN_BUFFER *mbuf, GWEN_SAR_FILEHEADER *fh)
         DBG_WARN(GWEN_LOGDOMAIN, "Ignoring unknown tag %d", GWEN_TLV_GetTagType(tlv));
         break;
       }
-
+      GWEN_TLV_free(tlv);
     }
     else {
       DBG_ERROR(GWEN_LOGDOMAIN, "No TLV in buffer");
@@ -565,6 +568,13 @@ int GWEN_Sar_AddAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh, GW
         GWEN_SyncIo_Disconnect(sio);
         GWEN_SyncIo_free(sio);
         return rv;
+      }
+      else if (rv==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Premature EOF while reading [%s]", fname);
+        GWEN_Gui_ProgressEnd(pid);
+        GWEN_SyncIo_Disconnect(sio);
+        GWEN_SyncIo_free(sio);
+        return GWEN_ERROR_EOF;
       }
       bs=rv;
 
@@ -1004,8 +1014,19 @@ int GWEN_Sar_ScanFile(GWEN_SAR *sr)
       GWEN_SAR_FILEHEADER *fh;
       const char *s;
 
+      if (tagLength>GWEN_SAR_MAX_HEADER_SIZE) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "SAR header size exceeds maximum (%u)", (unsigned int)tagLength);
+        GWEN_Buffer_free(mbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
+
       /* alloc memory for data */
-      GWEN_Buffer_AllocRoom(mbuf, tagLength);
+      rv=GWEN_Buffer_AllocRoom(mbuf, tagLength);
+      if (rv<0) {
+        DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+        GWEN_Buffer_free(mbuf);
+        return rv;
+      }
 
       /* read header data */
       rv=GWEN_SyncIo_ReadForced(sr->archiveSio, (uint8_t *) GWEN_Buffer_GetStart(mbuf), tagLength);
@@ -1345,6 +1366,8 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
         GWEN_Buffer_free(mbuf);
         GWEN_MDigest_free(md);
+        if (!checkOnly)
+          unlink(fname);
         return rv;
       }
       GWEN_Buffer_IncrementPos(mbuf, 20);
@@ -1362,6 +1385,8 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
                             GWEN_LOGDOMAIN, GWEN_LoggerLevel_Error);
         GWEN_Buffer_free(mbuf);
         GWEN_MDigest_free(md);
+        if (!checkOnly)
+          unlink(fname);
         return GWEN_ERROR_BAD_DATA;
       }
 
@@ -1858,6 +1883,7 @@ int GWEN_Sar__UnpackArchive(const char *inFile, const char *where)
                           GWEN_SYNCIO_FILE_FLAGS_READ);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Sar_free(sr);
     return rv;
   }
 
@@ -1913,8 +1939,10 @@ int GWEN_Sar__UnpackArchive(const char *inFile, const char *where)
   rv=GWEN_Sar_CloseArchive(sr, 0);
   if (rv<0) {
     fprintf(stderr, "Error closing archive (%d)\n", rv);
+    GWEN_Sar_free(sr);
     return 2;
   }
+  GWEN_Sar_free(sr);
 
   return 0;
 }
@@ -2252,10 +2280,21 @@ int GWEN_Sar_Verify(GWEN_SAR *sr, GWEN_CRYPTMGR *cm)
     }
 
     /* read signature data */
-    sbuf=GWEN_Buffer_new(0, sr->signatureSize, 0, 1);
+    if (sr->signatureSize==0 || sr->signatureSize>GWEN_SAR_MAX_HEADER_SIZE) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid SAR signature size (%u)", (unsigned int)sr->signatureSize);
+      GWEN_Gui_ProgressEnd(pid);
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    sbuf=GWEN_Buffer_new(0, (uint32_t)sr->signatureSize, 0, 1);
+    if (sbuf==NULL) {
+      GWEN_Gui_ProgressEnd(pid);
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
     rv=GWEN_SyncIo_ReadForced(sr->archiveSio,
                               (uint8_t *) GWEN_Buffer_GetStart(sbuf),
-                              sr->signatureSize);
+                              (uint32_t)sr->signatureSize);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(sbuf);
@@ -2415,6 +2454,7 @@ int GWEN_Sar_CheckArchive(const char *inFile)
                           GWEN_SYNCIO_FILE_FLAGS_READ);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Sar_free(sr);
     return rv;
   }
 
@@ -2434,15 +2474,13 @@ int GWEN_Sar_CheckArchive(const char *inFile)
 
     fh=GWEN_SarFileHeader_List_First(fhl);
     while (fh) {
-      //const char *s;
-
-      //s=GWEN_SarFileHeader_GetPath(fh);
       rv=GWEN_Sar_CheckFile(sr, fh);
       if (rv<0) {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
         GWEN_Gui_ProgressEnd(pid);
         GWEN_Sar_CloseArchive(sr, 1);
         GWEN_Sar_free(sr);
+        return rv;
       }
 
       rv=GWEN_Gui_ProgressAdvance(pid, GWEN_GUI_PROGRESS_ONE);
@@ -2462,6 +2500,7 @@ int GWEN_Sar_CheckArchive(const char *inFile)
   rv=GWEN_Sar_CloseArchive(sr, 0);
   if (rv<0) {
     fprintf(stderr, "Error closing archive (%d)\n", rv);
+    GWEN_Sar_free(sr);
     return 2;
   }
   GWEN_Sar_free(sr);

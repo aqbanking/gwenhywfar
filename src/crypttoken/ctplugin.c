@@ -387,7 +387,6 @@ int GWEN_Crypt_Token_PluginManager_CheckToken(GWEN_PLUGIN_MANAGER *pm,
           GWEN_Gui_ProgressEnd(progressId);
           GWEN_PluginDescription_List2Iterator_free(pit);
           GWEN_PluginDescription_List2_freeAll(pdl);
-          GWEN_Gui_ProgressEnd(progressId);
           return err;
         }
 

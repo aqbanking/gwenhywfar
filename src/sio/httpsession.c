@@ -839,6 +839,7 @@ int GWEN_HttpSession_RecvPacketToFile(GWEN_HTTP_SESSION *sess, const char *fname
       rv2=GWEN_SyncIo_Flush(sio);
       if (rv2<0) {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv2);
+        GWEN_SyncIo_Disconnect(sio);
         GWEN_SyncIo_free(sio);
         return rv2;
       }

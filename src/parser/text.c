@@ -1427,20 +1427,20 @@ int GWEN_Text_UnescapeToBuffer(const char *src, GWEN_BUFFER *buf)
 
         /* skip '%' */
         src++;
-        if (!(*src) || !isxdigit((int)*src)) {
+        if (!(*src) || !isxdigit((unsigned char)*src)) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete escape sequence (no digits)");
-          return 0;
+          return -1;
         }
         /* read first digit */
-        d1=(unsigned char)(toupper(*src));
+        d1=(unsigned char)(toupper((unsigned char)*src));
 
         /* get second digit */
         src++;
-        if (!(*src) || !isxdigit((int)*src)) {
+        if (!(*src) || !isxdigit((unsigned char)*src)) {
           DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete escape sequence (only 1 digit)");
-          return 0;
+          return -1;
         }
-        d2=(unsigned char)(toupper(*src));
+        d2=(unsigned char)(toupper((unsigned char)*src));
         /* compute character */
         d1-='0';
         if (d1>9)

@@ -345,15 +345,23 @@ int GWEN_DB_WriteGroupToIoLayer(GWEN_DB_NODE *node,
               break;
 
             case GWEN_DB_NodeType_ValueBin:
-              bbsize=cn->dataSize*2+1;
+              if (cn->dataSize>(((unsigned int)-1)-1U)/2U) {
+                DBG_ERROR(GWEN_LOGDOMAIN, "Binary value too large to hex-encode");
+                return GWEN_ERROR_BUFFER_OVERFLOW;
+              }
+              bbsize=cn->dataSize*2U+1U;
               binbuffer=(char *)GWEN_Memory_malloc(bbsize);
-              assert(binbuffer);
+              if (binbuffer==NULL) {
+                DBG_ERROR(GWEN_LOGDOMAIN, "Out of memory allocating hex buffer");
+                return GWEN_ERROR_MEMORY_FULL;
+              }
               typname="bin  ";
               if (!GWEN_Text_ToHex(cn->data.dataBin,
                                    cn->dataSize,
                                    binbuffer,
                                    bbsize)) {
                 DBG_ERROR(GWEN_LOGDOMAIN, "Error writing binary value");
+                GWEN_Memory_dealloc(binbuffer);
                 return GWEN_ERROR_GENERIC;
               }
               pvalue=binbuffer;
@@ -827,15 +835,13 @@ int GWEN_DB_ReadFromFastBuffer(GWEN_DB_NODE *n,
         /* non-empty line */
         if (*p=='}') {
           /* found end of current group */
-          if (level<1) {
+          if (level<1 || n->parent==NULL || n->parent->typ!=GWEN_DB_NodeType_Group) {
             DBG_INFO(GWEN_LOGDOMAIN, "Unbalanced number of curly bracket");
             GWEN_Buffer_free(tbuf);
             GWEN_Buffer_free(lbuf);
             return GWEN_ERROR_BAD_DATA;
           }
           n=n->parent;
-          assert(n); /* internal error if parent not found */
-          assert(n->typ==GWEN_DB_NodeType_Group); /* internal error if parent is not a group */
           level--;
         }
         else if (*p=='#') {
@@ -872,8 +878,17 @@ int GWEN_DB_ReadFromFastBuffer(GWEN_DB_NODE *n,
 
           if (*p=='{') {
             GWEN_DB_NODE *newGr;
+            const char *grName;
+            const unsigned char *gs;
+            uint32_t grLen;
 
             /* found start of group */
+            if (p1begin==p1end) {
+              DBG_ERROR(GWEN_LOGDOMAIN, "Empty DB group name");
+              GWEN_Buffer_free(tbuf);
+              GWEN_Buffer_free(lbuf);
+              return GWEN_ERROR_BAD_DATA;
+            }
             *p1end=0;
             rv=GWEN_DB_UnescapeToBufferTolerant((const char *)p1begin, tbuf);
             if (rv<0) {
@@ -882,12 +897,35 @@ int GWEN_DB_ReadFromFastBuffer(GWEN_DB_NODE *n,
               GWEN_Buffer_free(lbuf);
               return rv;
             }
-            newGr=GWEN_DB_GetGroup(n, dbflags, GWEN_Buffer_GetStart(tbuf));
+            grName=GWEN_Buffer_GetStart(tbuf);
+            grLen=GWEN_Buffer_GetUsedBytes(tbuf);
+            if (grName==NULL || grLen==0 || strlen(grName)!=(size_t)grLen) {
+              DBG_ERROR(GWEN_LOGDOMAIN, "Empty or NUL-containing DB group name");
+              GWEN_Buffer_free(tbuf);
+              GWEN_Buffer_free(lbuf);
+              return GWEN_ERROR_BAD_DATA;
+            }
+            gs=(const unsigned char *)grName;
+            while (*gs && (isspace(*gs) || *gs=='/' || *gs=='\\'))
+              gs++;
+            if (*gs==0) {
+              DBG_ERROR(GWEN_LOGDOMAIN, "Whitespace-only DB group name");
+              GWEN_Buffer_free(tbuf);
+              GWEN_Buffer_free(lbuf);
+              return GWEN_ERROR_BAD_DATA;
+            }
+            newGr=GWEN_DB_GetGroup(n, dbflags, grName);
             if (newGr==NULL) {
-              DBG_INFO(GWEN_LOGDOMAIN, "Could not create group [%s]", GWEN_Buffer_GetStart(tbuf));
+              DBG_INFO(GWEN_LOGDOMAIN, "Could not create group [%s]", grName);
               GWEN_Buffer_free(tbuf);
               GWEN_Buffer_free(lbuf);
               return GWEN_ERROR_GENERIC;
+            }
+            if (newGr==n || newGr->parent==NULL || newGr->typ!=GWEN_DB_NodeType_Group) {
+              DBG_ERROR(GWEN_LOGDOMAIN, "DB group did not descend into child group [%s]", grName);
+              GWEN_Buffer_free(tbuf);
+              GWEN_Buffer_free(lbuf);
+              return GWEN_ERROR_BAD_DATA;
             }
             GWEN_Buffer_Reset(tbuf);
             n=newGr;

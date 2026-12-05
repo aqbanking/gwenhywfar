@@ -70,6 +70,17 @@ static int GWENHYWFAR_CB _replaceVarsCb(void *cbPtr, const char *name, int index
 static int _writeVarValueToBuffer(GWEN_DB_NODE *db, const char *name, int index, GWEN_BUFFER *dstBuf);
 
 
+static void _dbWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len--)
+    *p++=0;
+}
+
+
 
 /* ------------------------------------------------------------------------------------------------
  * implementations
@@ -595,7 +606,11 @@ int GWEN_DB_SetCharValueInNode(GWEN_DB_NODE *n, const char *s)
     return GWEN_ERROR_INVALID;
   }
 
-  GWEN_Memory_dealloc(n->data.dataChar);
+  if (n->data.dataChar) {
+    if (n->nodeFlags & GWEN_DB_NODE_FLAGS_SAFE)
+      _dbWipeMem(n->data.dataChar, strlen(n->data.dataChar));
+    GWEN_Memory_dealloc(n->data.dataChar);
+  }
   n->data.dataChar=GWEN_Memory_strdup(s);
   return 0;
 }

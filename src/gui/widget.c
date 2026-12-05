@@ -112,7 +112,7 @@ GWEN_DIALOG *GWEN_Widget_GetTopDialog(const GWEN_WIDGET *w)
     while ((pdlg=GWEN_Dialog_GetParentDialog(dlg)))
       dlg=pdlg;
 
-    return w->dialog;
+    return dlg;
   }
   return NULL;
 }
@@ -123,7 +123,7 @@ void *GWEN_Widget_GetImplData(const GWEN_WIDGET *w, int index)
 {
   assert(w);
   assert(w->refCount);
-  if (index<GWEN_WIDGET_IMPLDATACOUNT)
+  if (index>=0 && index<GWEN_WIDGET_IMPLDATACOUNT)
     return w->impl_data[index];
   else {
     DBG_ERROR(GWEN_LOGDOMAIN, "Index out of range");
@@ -137,7 +137,7 @@ void GWEN_Widget_SetImplData(GWEN_WIDGET *w, int index, void *ptr)
 {
   assert(w);
   assert(w->refCount);
-  if (index<GWEN_WIDGET_IMPLDATACOUNT)
+  if (index>=0 && index<GWEN_WIDGET_IMPLDATACOUNT)
     w->impl_data[index]=ptr;
   else {
     DBG_ERROR(GWEN_LOGDOMAIN, "Index out of range");

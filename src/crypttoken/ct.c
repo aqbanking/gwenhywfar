@@ -27,6 +27,15 @@ GWEN_LIST_FUNCTIONS(GWEN_CRYPT_TOKEN, GWEN_Crypt_Token)
 GWEN_LIST2_FUNCTIONS(GWEN_CRYPT_TOKEN, GWEN_Crypt_Token)
 
 
+static void _ctWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
+
+
 
 
 
@@ -60,6 +69,7 @@ void GWEN_Crypt_Token_free(GWEN_CRYPT_TOKEN *ct)
     if (ct->refCount==1) {
       GWEN_LIST_FINI(GWEN_CRYPT_TOKEN, ct);
       GWEN_INHERIT_FINI(GWEN_CRYPT_TOKEN, ct);
+      free(ct->friendlyName);
       free(ct->tokenName);
       free(ct->typeName);
       ct->refCount=0;
@@ -972,6 +982,7 @@ int GWEN_Crypt_Token_SetPinStatus(GWEN_CRYPT_TOKEN *ct,
                                &pinLength);
     if (rv) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      _ctWipeMem(ibuffer, sizeof(ibuffer));
       return rv;
     }
     buffer=ibuffer;
@@ -983,7 +994,7 @@ int GWEN_Crypt_Token_SetPinStatus(GWEN_CRYPT_TOKEN *ct,
                                 (const char *)buffer,
                                 isOk?GWEN_Gui_PasswordStatus_Ok:
                                 GWEN_Gui_PasswordStatus_Bad, gid);
-  memset(ibuffer, 0, sizeof(ibuffer));
+  _ctWipeMem(ibuffer, sizeof(ibuffer));
   GWEN_Buffer_free(nameBuffer);
   return rv;
 

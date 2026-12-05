@@ -269,8 +269,8 @@ int GWENHYWFAR_CB GWEN_Gui_DialogBased_ProgressEnd(GWEN_GUI *gui, uint32_t pid)
         if (previousPd && previousPd!=GWEN_DlgProgress_GetFirstProgress(dlg)) {
           DBG_DEBUG(GWEN_LOGDOMAIN, "Progress %08x becomes new second progress",
                     GWEN_ProgressData_GetId(previousPd));
-          GWEN_DlgProgress_SetSecondProgress(dlg, pd);
-          GWEN_ProgressData_SetDialog(pd, dlg);
+          GWEN_DlgProgress_SetSecondProgress(dlg, previousPd);
+          GWEN_ProgressData_SetDialog(previousPd, dlg);
         }
         else {
           DBG_INFO(GWEN_LOGDOMAIN, "No next secondary progress");

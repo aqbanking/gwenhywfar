@@ -124,12 +124,13 @@ GWEN_DB_NODE *GWEN_DBIO_OldDb__ParseLine(GWEN_DB_NODE *root,
     s++;
   i=sizeof(name)-1;
   p=name;
-  while ((unsigned char)(*s)>31 && i-- && *s!='=' && *s!='#') {
+  while ((unsigned char)(*s)>31 && i>0 && *s!='=' && *s!='#') {
     *p=*s;
     p++;
     s++;
+    i--;
   } /* while */
-  if (!i) {
+  if (i==0 && (unsigned char)(*s)>31 && *s!='=' && *s!='#') {
     DBG_ERROR(0, "Name is too long (limit is %" PRI_SIZET " chars)", sizeof(name)-1);
     return 0;
   }

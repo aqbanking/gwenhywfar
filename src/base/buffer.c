@@ -168,6 +168,8 @@ int GWEN_Buffer_ReserveBytes(GWEN_BUFFER *bf, uint32_t res)
     memmove(bf->ptr+res, bf->ptr, bf->bytesUsed);
     bf->ptr+=res;
     bf->bufferSize-=res;
+    if (bf->bytesUsed<bf->bufferSize)
+      bf->ptr[bf->bytesUsed]=0;
     return 0;
   }
   else {
@@ -410,7 +412,12 @@ int GWEN_Buffer_AppendByte(GWEN_BUFFER *bf, char c)
     return GWEN_ERROR_PERMISSIONS;
   }
 
-  if (bf->bytesUsed+1+1 > bf->bufferSize) {
+  if (bf->bytesUsed>=((uint32_t)-1)-1U) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "AppendByte would wrap buffer counters");
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
+
+  if (bf->bytesUsed+2U > bf->bufferSize) {
     rv=GWEN_Buffer_AllocRoom(bf, 1+1);
     if (rv<0) {
       DBG_DEBUG(GWEN_LOGDOMAIN, "here");

@@ -391,6 +391,7 @@ int GWEN_SyncIo_Buffered_ReadLinesToStringList(GWEN_SYNCIO *sio, int maxLines, G
         break;
       else {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+        GWEN_Buffer_free(tbuf);
         return rv;
       }
     }

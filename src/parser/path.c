@@ -395,11 +395,15 @@ void *GWEN_Path_AppendPathElement(const char *entry, void *data, unsigned int fl
 
   ebuf=(GWEN_BUFFER *)data;
 
-  GWEN_Buffer_AppendString(ebuf, entry);
+  if (GWEN_Buffer_AppendString(ebuf, entry)<0)
+    return NULL;
   if (!(flags & GWEN_PATH_FLAGS_LAST) ||
-      !(flags & GWEN_PATH_FLAGS_VARIABLE))
-    GWEN_Buffer_AppendByte(ebuf, '/');
-  GWEN_Buffer_AllocRoom(ebuf, 1);
+      !(flags & GWEN_PATH_FLAGS_VARIABLE)) {
+    if (GWEN_Buffer_AppendByte(ebuf, '/')<0)
+      return NULL;
+  }
+  if (GWEN_Buffer_AllocRoom(ebuf, 1)<0)
+    return NULL;
   GWEN_Buffer_GetPosPointer(ebuf)[0]=0;
   return data;
 }

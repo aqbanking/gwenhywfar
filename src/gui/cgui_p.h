@@ -41,7 +41,7 @@ void GWENHYWFAR_CB GWEN_Gui_CGui_FreeData(void *bp, void *p);
 
 
 
-char GWEN_Gui_CGui__readCharFromStdin(int waitFor);
+int GWEN_Gui_CGui__readCharFromStdin(int waitFor);
 int GWEN_Gui_CGui__input(GWEN_GUI *gui,
                          uint32_t flags,
                          char *buffer,

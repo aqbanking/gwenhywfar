@@ -548,7 +548,7 @@ int GWEN_Dialog_ReadXmlFile(GWEN_DIALOG *dlg, const char *fname)
   if (nDialog==NULL) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Dialog element not found in XML file [%s]", fname);
     GWEN_XMLNode_free(n);
-    return rv;
+    return GWEN_ERROR_BAD_DATA;
   }
 
   rv=GWEN_Dialog_ReadXml(dlg, nDialog);

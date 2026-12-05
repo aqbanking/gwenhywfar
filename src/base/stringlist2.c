@@ -99,6 +99,7 @@ int GWEN_StringList2_toDb(GWEN_STRINGLIST2 *sl2, GWEN_DB_NODE *db, const char *n
         rv=GWEN_DB_SetCharValue(db, 0, name, s);
         if (rv<0) {
           DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+          GWEN_StringList2Iterator_free(it);
           return rv;
         }
 
@@ -303,6 +304,9 @@ int GWEN_StringList2_HasString(const GWEN_STRINGLIST2 *sl2,
 {
   GWEN_STRINGLIST2_ITERATOR *it;
   int gotIt;
+
+  if (!sl2 || !s)
+    return 0;
 
   it=GWEN_StringList2_First(sl2);
   gotIt=0;
