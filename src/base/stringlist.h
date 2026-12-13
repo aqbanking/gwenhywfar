@@ -1,9 +1,6 @@
 /***************************************************************************
- $RCSfile$
- -------------------
- cvs         : $Id$
  begin       : Thu Apr 03 2003
- copyright   : (C) 2003 by Martin Preuss
+ copyright   : (C) 2026 by Martin Preuss
  email       : martin@libchipcard.de
 
  ***************************************************************************
@@ -39,9 +36,9 @@ extern "C" {
 
 
 typedef enum {
-  /** case-insensitive, i.e. using strcasecmp(3). */
+  /** case-sensitive, i.e. using strcmp (without "case"). */
   GWEN_StringList_SortModeNoCase=0,
-  /** case-sensitive, i.e. using strcmp(3). */
+  /** case-insensitive, i.e. using strcasecmp (with "case" in function name, this is rather misleading, but historic). */
   GWEN_StringList_SortModeCase,
   /** handle string list entries as integers (-> correct sorting of ASCII
    * coded values like "10", "1") */
@@ -50,11 +47,8 @@ typedef enum {
 GWEN_STRINGLIST_SORT_MODE;
 
 
-typedef struct GWEN_STRINGLISTENTRYSTRUCT GWEN_STRINGLISTENTRY;
-
-
-typedef struct GWEN_STRINGLISTSTRUCT GWEN_STRINGLIST;
-
+typedef struct GWEN_STRINGLISTENTRY GWEN_STRINGLISTENTRY;
+typedef struct GWEN_STRINGLIST GWEN_STRINGLIST;
 
 GWENHYWFAR_API GWEN_STRINGLIST *GWEN_StringList_new(void);
 
@@ -108,7 +102,7 @@ void GWEN_StringList_SetSenseCase(GWEN_STRINGLIST *sl, int i);
  * @param sl string list
  * @param i if 0 then reference counters are honoured
  */
-GWENHYWFAR_API
+GWENHYWFAR_API GWEN_DEPRECATED
 void GWEN_StringList_SetIgnoreRefCount(GWEN_STRINGLIST *sl, int i);
 
 /**
