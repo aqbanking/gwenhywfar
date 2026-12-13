@@ -13,6 +13,7 @@ concurrency:
 
 jobs:
   sync:
+    if: github.repository == 'aqbanking/gwenhywfar'
     runs-on: ubuntu-slim
     steps:
       - name: Set up SSH
