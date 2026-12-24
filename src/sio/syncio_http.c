@@ -52,6 +52,168 @@ GWEN_INHERIT(GWEN_SYNCIO, GWEN_SYNCIO_HTTP)
 
 
 
+static int _hasCrLf(const char *s)
+{
+  if (s) {
+    while (*s) {
+      if (*s=='\r' || *s=='\n')
+        return 1;
+      s++;
+    }
+  }
+  return 0;
+}
+
+
+
+static int _parseContentLength(const char *s, int *outVal)
+{
+  unsigned long val=0;
+  int hasDigits=0;
+
+  if (s==NULL)
+    return GWEN_ERROR_INVALID;
+  while (*s==' ' || *s=='\t')
+    s++;
+  while (isdigit((unsigned char)*s)) {
+    unsigned long digit=(unsigned long)(*s-'0');
+
+    hasDigits=1;
+    if (val>((unsigned long)INT_MAX-digit)/10UL)
+      return GWEN_ERROR_BAD_DATA;
+    val=(val*10UL)+digit;
+    s++;
+  }
+  while (*s==' ' || *s=='\t')
+    s++;
+  if (!hasDigits || *s!=0)
+    return GWEN_ERROR_BAD_DATA;
+  if (outVal)
+    *outVal=(int)val;
+  return 0;
+}
+
+
+
+static int _isHttpTokenChar(unsigned char c)
+{
+  if ((c>='A' && c<='Z') || (c>='a' && c<='z') || (c>='0' && c<='9'))
+    return 1;
+  switch (c) {
+  case '!': case '#': case '$': case '%': case '&': case '\'': case '*':
+  case '+': case '-': case '.': case '^': case '_': case '`': case '|': case '~':
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+
+
+static int _parseTransferEncodingValue(const char *s, int *seenChunked, int *tokenCount)
+{
+  const char *p;
+
+  if (s==NULL)
+    return GWEN_ERROR_INVALID;
+
+  p=s;
+  for (;;) {
+    const char *tokStart;
+    const char *tokEnd;
+    size_t tokLen;
+
+    while (*p==' ' || *p=='\t')
+      p++;
+    if (*p==0)
+      break;
+    if (*p==',') {
+      p++;
+      continue;
+    }
+
+    tokStart=p;
+    while (*p && *p!=',' && *p!=' ' && *p!='\t') {
+      if (!_isHttpTokenChar((unsigned char)*p))
+        return GWEN_ERROR_BAD_DATA;
+      p++;
+    }
+    tokEnd=p;
+    tokLen=(size_t)(tokEnd-tokStart);
+
+    while (*p==' ' || *p=='\t')
+      p++;
+    if (*p!=0 && *p!=',')
+      return GWEN_ERROR_BAD_DATA;
+
+    (*tokenCount)++;
+    if (tokLen==7 && strncasecmp(tokStart, "chunked", 7)==0) {
+      if (*seenChunked)
+        return GWEN_ERROR_BAD_DATA;
+      *seenChunked=1;
+    }
+    else {
+      if (*seenChunked)
+        return GWEN_ERROR_BAD_DATA;
+    }
+
+    if (*p==',')
+      p++;
+  }
+
+  return 0;
+}
+
+
+
+static int _parseTransferEncoding(GWEN_DB_NODE *dbHeaders, int *outIsChunked)
+{
+  GWEN_DB_NODE *dbVar;
+  int seenHeader=0;
+  int seenChunked=0;
+  int tokenCount=0;
+
+  if (outIsChunked)
+    *outIsChunked=0;
+  if (dbHeaders==NULL)
+    return 0;
+
+  dbVar=GWEN_DB_GetFirstVar(dbHeaders);
+  while (dbVar) {
+    const char *vname;
+
+    vname=GWEN_DB_VariableName(dbVar);
+    if (vname && strcasecmp(vname, "Transfer-Encoding")==0) {
+      GWEN_DB_NODE *dbVal;
+
+      seenHeader=1;
+      dbVal=GWEN_DB_GetFirstValue(dbVar);
+      while (dbVal) {
+        const char *s;
+        int rv;
+
+        s=GWEN_DB_GetCharValueFromNode(dbVal);
+        if (s==NULL)
+          return GWEN_ERROR_BAD_DATA;
+        rv=_parseTransferEncodingValue(s, &seenChunked, &tokenCount);
+        if (rv<0)
+          return rv;
+        dbVal=GWEN_DB_GetNextValue(dbVal);
+      }
+    }
+    dbVar=GWEN_DB_GetNextVar(dbVar);
+  }
+
+  if (seenHeader && tokenCount==0)
+    return GWEN_ERROR_BAD_DATA;
+
+  if (outIsChunked)
+    *outIsChunked=seenChunked;
+  return 0;
+}
+
+
+
 GWEN_SYNCIO *GWEN_SyncIo_Http_new(GWEN_SYNCIO *baseIo)
 {
   GWEN_SYNCIO *sio;
@@ -441,17 +603,35 @@ int GWEN_SyncIo_Http_ReadLine(GWEN_SYNCIO *sio, GWEN_BUFFER *tbuf)
     uint8_t *p;
     uint32_t l;
 
-    GWEN_Buffer_AllocRoom(tbuf, 1024);
+    if (GWEN_Buffer_GetUsedBytes(tbuf)>=65536) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "HTTP line exceeds maximum size");
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
+    rv=GWEN_Buffer_AllocRoom(tbuf, 1024);
+    if (rv<0) {
+      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      return rv;
+    }
     p=(uint8_t *) GWEN_Buffer_GetPosPointer(tbuf);
     l=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf);
+    if (l==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "No space left in HTTP line buffer");
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
     rv=GWEN_SyncIo_Read(baseIo, p, l);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       return rv;
     }
     else if (rv>0) {
-      GWEN_Buffer_IncrementPos(tbuf, rv);
-      GWEN_Buffer_AdjustUsedBytes(tbuf);
+      int irv;
+
+      irv=GWEN_Buffer_IncrementPos(tbuf, (uint32_t)rv);
+      if (irv<0)
+        return irv;
+      irv=GWEN_Buffer_AdjustUsedBytes(tbuf);
+      if (irv<0)
+        return irv;
       if (p[rv-1]==10) {
         p[rv-1]=0;
         break;
@@ -499,7 +679,7 @@ int GWEN_SyncIo_Http_ParseStatus(GWEN_SYNCIO *sio, char *buffer)
   s=p;
 
   /* read status code */
-  while (*p && isdigit((int)*p))
+  while (*p && isdigit((unsigned char)*p))
     p++;
   if (*p) {
     *p=0;
@@ -671,7 +851,6 @@ int GWEN_SyncIo_Http_ParseHeader(GWEN_SYNCIO *sio, char *buf)
   GWEN_SYNCIO_HTTP *xio;
   GWEN_SYNCIO *baseIo;
   char *p;
-  const char *s;
 
   assert(sio);
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_HTTP, sio);
@@ -682,7 +861,7 @@ int GWEN_SyncIo_Http_ParseHeader(GWEN_SYNCIO *sio, char *buf)
 
   /* resolve line continuations */
   p=buf;
-  while (*p) {
+  while (p && *p) {
     p=strchr(p, 10);
     if (p) {
       if (p[1]==32 || p[1]==9)
@@ -723,6 +902,11 @@ int GWEN_SyncIo_Http_ParseHeader(GWEN_SYNCIO *sio, char *buf)
         p++;
       if (*p)
         GWEN_DB_SetCharValue(xio->dbHeaderIn, GWEN_PATH_FLAGS_CREATE_VAR, pVarBegin, p);
+      else if (strcasecmp(pVarBegin, "Content-Length")==0 ||
+               strcasecmp(pVarBegin, "Transfer-Encoding")==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Empty %s header", pVarBegin);
+        return GWEN_ERROR_BAD_DATA;
+      }
     }
     p=pNext;
   }
@@ -731,32 +915,89 @@ int GWEN_SyncIo_Http_ParseHeader(GWEN_SYNCIO *sio, char *buf)
    * (if any, but that will be checked later) */
   xio->readMode=GWEN_SyncIo_Http_Mode_Body;
 
-  /* header received, now read some settings from it */
-  s=GWEN_DB_GetCharValue(xio->dbHeaderIn, "Transfer-Encoding", 0, 0);
-  if (s && (-1!=GWEN_Text_ComparePattern(s, "*chunked*", 0))) {
-    /* chunked encoding, this means next we have to read the chunksize */
-    DBG_DEBUG(GWEN_LOGDOMAIN, "Body is \"chunked\"");
-    xio->currentReadChunkSize=-1;
-    xio->readMode=GWEN_SyncIo_Http_Mode_ChunkSize;
-  }
+  {
+    int isChunked=0;
+    int teRv;
+    int hasCl=0;
+    int clVal=-1;
+    GWEN_DB_NODE *dbVar;
 
-  /* get size of body */
-  xio->currentReadBodySize=GWEN_DB_GetIntValue(xio->dbHeaderIn, "Content-Length", 0, -1);
-  if (xio->currentReadBodySize==0) {
-    /* no body */
-    GWEN_SyncIo_Http_SetReadIdle(sio);
-  }
-  else if (xio->currentReadBodySize==-1) {
-    int rcode;
+    /* header received, now read some settings from it */
+    teRv=_parseTransferEncoding(xio->dbHeaderIn, &isChunked);
+    if (teRv<0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or conflicting Transfer-Encoding header (%d)", teRv);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    if (isChunked) {
+      /* chunked encoding, this means next we have to read the chunksize */
+      DBG_DEBUG(GWEN_LOGDOMAIN, "Body is \"chunked\"");
+      xio->currentReadChunkSize=-1;
+      xio->readMode=GWEN_SyncIo_Http_Mode_ChunkSize;
+    }
 
-    /* no length of body received, assume 0 in case of an error
-     * This eliminates the bug where this module waits for
-     * a timeout when receiving an error from a special server
-     */
-    rcode=GWEN_DB_GetIntValue(xio->dbStatusIn, "code", 0, -1);
-    if (rcode<0 || rcode>=300) {
-      /* no body */
-      GWEN_SyncIo_Http_SetReadIdle(sio);
+    /* get size of body (inspect all Content-Length header lines and values) */
+    dbVar=GWEN_DB_GetFirstVar(xio->dbHeaderIn);
+    while (dbVar) {
+      const char *vname;
+
+      vname=GWEN_DB_VariableName(dbVar);
+      if (vname && strcasecmp(vname, "Content-Length")==0) {
+        GWEN_DB_NODE *dbVal;
+
+        dbVal=GWEN_DB_GetFirstValue(dbVar);
+        if (dbVal==NULL)
+          return GWEN_ERROR_BAD_DATA;
+        while (dbVal) {
+          const char *clNext;
+          int nextVal=-1;
+
+          clNext=GWEN_DB_GetCharValueFromNode(dbVal);
+          if (clNext==NULL || _parseContentLength(clNext, &nextVal)<0) {
+            DBG_ERROR(GWEN_LOGDOMAIN, "Invalid Content-Length header [%s]", clNext?clNext:"");
+            return GWEN_ERROR_BAD_DATA;
+          }
+          if (!hasCl) {
+            hasCl=1;
+            clVal=nextVal;
+          }
+          else if (nextVal!=clVal) {
+            DBG_ERROR(GWEN_LOGDOMAIN, "Conflicting Content-Length header [%s]", clNext);
+            return GWEN_ERROR_BAD_DATA;
+          }
+          dbVal=GWEN_DB_GetNextValue(dbVal);
+        }
+      }
+      dbVar=GWEN_DB_GetNextVar(dbVar);
+    }
+
+    if (hasCl) {
+      if (isChunked) {
+        /* Transfer-Encoding: chunked takes precedence over Content-Length */
+        xio->currentReadBodySize=-1;
+      }
+      else {
+        xio->currentReadBodySize=clVal;
+        if (xio->currentReadBodySize==0) {
+          /* no body */
+          GWEN_SyncIo_Http_SetReadIdle(sio);
+        }
+      }
+    }
+    else {
+      xio->currentReadBodySize=-1;
+      if (!isChunked) {
+        int rcode;
+
+        /* no length of body received, assume 0 in case of an error
+         * This eliminates the bug where this module waits for
+         * a timeout when receiving an error from a special server
+         */
+        rcode=GWEN_DB_GetIntValue(xio->dbStatusIn, "code", 0, -1);
+        if (rcode<0 || rcode>=300) {
+          /* no body */
+          GWEN_SyncIo_Http_SetReadIdle(sio);
+        }
+      }
     }
   }
 
@@ -790,18 +1031,47 @@ int GWEN_SyncIo_Http_ReadHeader(GWEN_SYNCIO *sio)
   pos=0;
   do {
     uint8_t *p;
+    uint32_t l;
 
-    GWEN_Buffer_AllocRoom(tbuf, 1024);
+    if (GWEN_Buffer_GetUsedBytes(tbuf)>=262144) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "HTTP header exceeds maximum size");
+      GWEN_Buffer_free(tbuf);
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
+    rv=GWEN_Buffer_AllocRoom(tbuf, 1024);
+    if (rv<0) {
+      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      GWEN_Buffer_free(tbuf);
+      return rv;
+    }
     p=(uint8_t *) GWEN_Buffer_GetPosPointer(tbuf);
-    rv=GWEN_SyncIo_Read(baseIo, p, 1024);
+    l=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf);
+    if (l==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "No space left in HTTP header buffer");
+      GWEN_Buffer_free(tbuf);
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
+    if (l>1024)
+      l=1024;
+    rv=GWEN_SyncIo_Read(baseIo, p, l);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(tbuf);
       return rv;
     }
     else if (rv>0) {
-      GWEN_Buffer_IncrementPos(tbuf, rv);
-      GWEN_Buffer_AdjustUsedBytes(tbuf);
+      int irv;
+
+      irv=GWEN_Buffer_IncrementPos(tbuf, (uint32_t)rv);
+      if (irv<0) {
+        GWEN_Buffer_free(tbuf);
+        return irv;
+      }
+      irv=GWEN_Buffer_AdjustUsedBytes(tbuf);
+      if (irv<0) {
+        GWEN_Buffer_free(tbuf);
+        return irv;
+      }
       if (p[rv-1]==10) {
         uint32_t npos;
 
@@ -881,16 +1151,40 @@ int GWEN_SyncIo_Http_ReadChunkSize(GWEN_SYNCIO *sio)
     }
   }
 
-  if (1!=sscanf(GWEN_Buffer_GetStart(tbuf), "%x", &csize)) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Bad data received (invalid chunksize specifier: [%s])",
-              GWEN_Buffer_GetStart(tbuf));
-    GWEN_Buffer_free(tbuf);
-    return GWEN_ERROR_BAD_DATA;
-  }
-  if (csize>INT_MAX) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid chunk size [%s]", GWEN_Buffer_GetStart(tbuf));
-    GWEN_Buffer_free(tbuf);
-    return GWEN_ERROR_BAD_DATA;
+  {
+    const char *p=GWEN_Buffer_GetStart(tbuf);
+    unsigned long csizeLong=0;
+    int hasDigits=0;
+
+    while (*p==' ' || *p=='\t')
+      p++;
+    while (isxdigit((unsigned char)*p)) {
+      unsigned long digit;
+
+      hasDigits=1;
+      if (*p>='0' && *p<='9')
+        digit=(unsigned long)(*p-'0');
+      else if (*p>='a' && *p<='f')
+        digit=(unsigned long)(*p-'a'+10);
+      else
+        digit=(unsigned long)(*p-'A'+10);
+      if (csizeLong>((unsigned long)INT_MAX-digit)/16UL) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Invalid chunk size [%s]", GWEN_Buffer_GetStart(tbuf));
+        GWEN_Buffer_free(tbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
+      csizeLong=(csizeLong*16UL)+digit;
+      p++;
+    }
+    while (*p==' ' || *p=='\t')
+      p++;
+    if (!hasDigits || (*p!=0 && *p!=';' && *p!='\r')) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Bad data received (invalid chunksize specifier: [%s])",
+                GWEN_Buffer_GetStart(tbuf));
+      GWEN_Buffer_free(tbuf);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    csize=(unsigned int)csizeLong;
   }
 
   xio->currentReadChunkSize=(int)csize;
@@ -918,13 +1212,22 @@ int GWEN_SyncIo_Http_ReadChunk(GWEN_SYNCIO *sio, uint8_t *buffer, uint32_t size)
   /* we want to read binary data transparently */
   GWEN_SyncIo_AddFlags(baseIo, GWEN_SYNCIO_FLAGS_TRANSPARENT);
 
-  if ((int)size>xio->currentReadChunkSize)
-    size=xio->currentReadChunkSize;
+  if (xio->currentReadChunkSize<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid negative HTTP chunk size (%d)", xio->currentReadChunkSize);
+    return GWEN_ERROR_INTERNAL;
+  }
+  if (size>(uint32_t)xio->currentReadChunkSize)
+    size=(uint32_t)xio->currentReadChunkSize;
 
   rv=GWEN_SyncIo_Read(baseIo, buffer, size);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     return rv;
+  }
+  if (rv==0 && size>0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Premature EOF while reading HTTP chunk (%d bytes remaining)",
+              xio->currentReadChunkSize);
+    return GWEN_ERROR_EOF;
   }
 
   xio->currentReadChunkSize-=rv;
@@ -976,16 +1279,29 @@ int GWEN_SyncIo_Http_ReadBody(GWEN_SYNCIO *sio, uint8_t *buffer, uint32_t size)
   GWEN_SyncIo_AddFlags(baseIo, GWEN_SYNCIO_FLAGS_TRANSPARENT);
 
   if ((xio->currentReadBodySize>=0) &&
-      ((int)size>xio->currentReadBodySize)) {
-    DBG_INFO(GWEN_LOGDOMAIN, "Adjusting read body size from %d to %d",
-             size, xio->currentReadBodySize);
-    size=xio->currentReadBodySize;
+      (size>(uint32_t)xio->currentReadBodySize)) {
+    DBG_INFO(GWEN_LOGDOMAIN, "Adjusting read body size from %u to %d",
+             (unsigned int)size, xio->currentReadBodySize);
+    size=(uint32_t)xio->currentReadBodySize;
   }
 
   rv=GWEN_SyncIo_Read(baseIo, buffer, size);
   if (rv<0) {
+    if (rv==GWEN_ERROR_EOF && xio->currentReadBodySize==-1) {
+      GWEN_SyncIo_Http_SetReadIdle(sio);
+      return 0;
+    }
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     return rv;
+  }
+  if (rv==0) {
+    if (xio->currentReadBodySize>0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Premature EOF while reading HTTP body (%d bytes remaining)",
+                xio->currentReadBodySize);
+      return GWEN_ERROR_EOF;
+    }
+    GWEN_SyncIo_Http_SetReadIdle(sio);
+    return 0;
   }
 
   if (xio->currentReadBodySize>=0)
@@ -1021,14 +1337,29 @@ int GWEN_SyncIo_Http_WriteCommand(GWEN_SYNCIO *sio)
   tbuf=GWEN_Buffer_new(0, 256, 0, 1);
 
   s=GWEN_DB_GetCharValue(xio->dbCommandOut, "command", 0, "GET");
+  if (_hasCrLf(s)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid CR/LF in HTTP command");
+    GWEN_Buffer_free(tbuf);
+    return GWEN_ERROR_INVALID;
+  }
   GWEN_Buffer_AppendString(tbuf, s);
   GWEN_Buffer_AppendString(tbuf, " ");
 
   s=GWEN_DB_GetCharValue(xio->dbCommandOut, "url", 0, "/");
+  if (_hasCrLf(s)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid CR/LF in HTTP url");
+    GWEN_Buffer_free(tbuf);
+    return GWEN_ERROR_INVALID;
+  }
   GWEN_Buffer_AppendString(tbuf, s);
   GWEN_Buffer_AppendString(tbuf, " ");
 
   s=GWEN_DB_GetCharValue(xio->dbCommandOut, "protocol", 0, "HTTP/1.0");
+  if (_hasCrLf(s)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid CR/LF in HTTP protocol");
+    GWEN_Buffer_free(tbuf);
+    return GWEN_ERROR_INVALID;
+  }
   GWEN_Buffer_AppendString(tbuf, s);
   GWEN_Buffer_AppendString(tbuf, "\r\n");
 
@@ -1079,6 +1410,11 @@ int GWEN_SyncIo_Http_WriteStatus(GWEN_SYNCIO *sio)
   tbuf=GWEN_Buffer_new(0, 256, 0, 1);
 
   s=GWEN_DB_GetCharValue(xio->dbStatusOut, "protocol", 0, "HTTP/1.0");
+  if (_hasCrLf(s)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid CR/LF in HTTP status protocol");
+    GWEN_Buffer_free(tbuf);
+    return GWEN_ERROR_INVALID;
+  }
   GWEN_Buffer_AppendString(tbuf, s);
   GWEN_Buffer_AppendString(tbuf, " ");
 
@@ -1092,6 +1428,11 @@ int GWEN_SyncIo_Http_WriteStatus(GWEN_SYNCIO *sio)
   GWEN_Buffer_AppendString(tbuf, numbuf);
 
   s=GWEN_DB_GetCharValue(xio->dbStatusOut, "text", 0, "No text.");
+  if (_hasCrLf(s)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid CR/LF in HTTP status text");
+    GWEN_Buffer_free(tbuf);
+    return GWEN_ERROR_INVALID;
+  }
   GWEN_Buffer_AppendString(tbuf, s);
   GWEN_Buffer_AppendString(tbuf, "\r\n");
 
@@ -1150,29 +1491,45 @@ int GWEN_SyncIo_Http_WriteHeader(GWEN_SYNCIO *sio)
 
       vtype=GWEN_DB_GetValueType(dbVal);
       if (vtype==GWEN_DB_NodeType_ValueChar) {
+        const char *varName=GWEN_DB_VariableName(dbVar);
         const char *s;
 
-        GWEN_Buffer_AppendString(tbuf, GWEN_DB_VariableName(dbVar));
-        GWEN_Buffer_AppendString(tbuf, ":");
         s=GWEN_DB_GetCharValueFromNode(dbVal);
+        if (_hasCrLf(varName) || (varName && strchr(varName, ':')!=NULL) || _hasCrLf(s)) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Invalid CR/LF or colon in outgoing HTTP header");
+          GWEN_Buffer_free(tbuf);
+          return GWEN_ERROR_INVALID;
+        }
+        GWEN_Buffer_AppendString(tbuf, varName);
+        GWEN_Buffer_AppendString(tbuf, ":");
         if (s)
           GWEN_Buffer_AppendString(tbuf, s);
         GWEN_Buffer_AppendString(tbuf, "\r\n");
 
-        if (strcasecmp(GWEN_DB_VariableName(dbVar), "Transfer-Encoding")==0) {
-          if (s && (-1!=GWEN_Text_ComparePattern(s, "*chunked*", 0))) {
+        if (strcasecmp(varName, "Transfer-Encoding")==0) {
+          int outChunked=0;
+          int outTokCount=0;
+
+          if (s && _parseTransferEncodingValue(s, &outChunked, &outTokCount)==0 && outChunked) {
             /* chunked encoding, this means next we have to write the chunksize */
             xio->writeMode=GWEN_SyncIo_Http_Mode_ChunkSize;
           }
         }
       }
       else if (vtype==GWEN_DB_NodeType_ValueInt) {
+        const char *varName=GWEN_DB_VariableName(dbVar);
+
+        if (_hasCrLf(varName) || (varName && strchr(varName, ':')!=NULL)) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Invalid CR/LF or colon in outgoing HTTP header name");
+          GWEN_Buffer_free(tbuf);
+          return GWEN_ERROR_INVALID;
+        }
         i=GWEN_DB_GetIntValueFromNode(dbVal);
-        if (i!=-1 || strcasecmp(GWEN_DB_VariableName(dbVar), "Content-Length")==0) {
+        if (i!=-1 || strcasecmp(varName, "Content-Length")==0) {
           char numbuf[32];
 
           /* don't write body size of -1 */
-          GWEN_Buffer_AppendString(tbuf, GWEN_DB_VariableName(dbVar));
+          GWEN_Buffer_AppendString(tbuf, varName);
           GWEN_Buffer_AppendString(tbuf, ":");
           snprintf(numbuf, sizeof(numbuf), "%d", i);
           GWEN_Buffer_AppendString(tbuf, numbuf);
@@ -1182,6 +1539,7 @@ int GWEN_SyncIo_Http_WriteHeader(GWEN_SYNCIO *sio)
       else {
         DBG_INFO(GWEN_LOGDOMAIN, "Variable type %d of var [%s] not supported",
                  vtype, GWEN_DB_VariableName(dbVar));
+        GWEN_Buffer_free(tbuf);
         return GWEN_ERROR_BAD_DATA;
       }
     }
@@ -1381,40 +1739,63 @@ int GWEN_SyncIo_Http_RecvBody(GWEN_SYNCIO *sio, GWEN_BUFFER *buf)
 
     p=(uint8_t *) GWEN_Buffer_GetPosPointer(buf);
     l=GWEN_Buffer_GetMaxUnsegmentedWrite(buf);
+    if (l<=1) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "No space left in HTTP body buffer");
+      GWEN_Gui_ProgressEnd(pid);
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
     do {
       rv=GWEN_SyncIo_Read(sio, p, l-1);
     }
     while (rv==GWEN_ERROR_INTERRUPTED);
 
-    if (rv==0) /* EOF met */
+    if (rv==0) { /* EOF or end of body met */
+      if (xio->readMode!=GWEN_SyncIo_Http_Mode_Idle) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "HTTP response truncated before body completion (mode=%d)",
+                  xio->readMode);
+        rv=GWEN_ERROR_EOF;
+      }
       break;
+    }
     else if (rv<0) {
-      if (rv==GWEN_ERROR_EOF) {
-        if (bodySize!=-1 && bytesRead<bodySize) {
-          DBG_ERROR(GWEN_LOGDOMAIN,
-                    "EOF met prematurely (%d < %d)",
-                    bytesRead, bodySize);
-          GWEN_Gui_ProgressEnd(pid);
-          return GWEN_ERROR_EOF;
-        }
+      if (rv==GWEN_ERROR_EOF && bodySize!=-1 && bytesRead<bodySize) {
+        DBG_ERROR(GWEN_LOGDOMAIN,
+                  "EOF met prematurely (%d < %d)",
+                  bytesRead, bodySize);
       }
       else {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-        /*return rv;*/
-        break;
       }
+      break;
     }
     else {
-      GWEN_Buffer_IncrementPos(buf, rv);
-      GWEN_Buffer_AdjustUsedBytes(buf);
+      int irv;
+
+      irv=GWEN_Buffer_IncrementPos(buf, (uint32_t)rv);
+      if (irv<0) {
+        GWEN_Gui_ProgressEnd(pid);
+        return irv;
+      }
+      irv=GWEN_Buffer_AdjustUsedBytes(buf);
+      if (irv<0) {
+        GWEN_Gui_ProgressEnd(pid);
+        return irv;
+      }
       if (firstRead) {
         GWEN_DB_NODE *db;
+        int isChunked=0;
 
         db=GWEN_SyncIo_Http_GetDbHeaderIn(sio);
-        bodySize=GWEN_DB_GetIntValue(db, "Content-length", 0, -1);
-
-        if (bodySize!=-1)
-          GWEN_Gui_ProgressSetTotal(pid, bodySize);
+        if (_parseTransferEncoding(db, &isChunked)==0 && !isChunked) {
+          bodySize=GWEN_DB_GetIntValue(db, "Content-length", 0, -1);
+          if (bodySize!=-1)
+            GWEN_Gui_ProgressSetTotal(pid, bodySize);
+        }
+      }
+      if (bytesRead>INT_MAX-rv) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "HTTP body size exceeds maximum");
+        GWEN_Gui_ProgressEnd(pid);
+        return GWEN_ERROR_BUFFER_OVERFLOW;
       }
       bytesRead+=rv;
 
@@ -1436,28 +1817,16 @@ int GWEN_SyncIo_Http_RecvBody(GWEN_SYNCIO *sio, GWEN_BUFFER *buf)
   GWEN_Gui_ProgressEnd(pid);
 
   if (rv<0) {
-    if (GWEN_Buffer_GetUsedBytes(buf)) {
-      /* data received, check for common error codes */
-      if (rv==GWEN_ERROR_EOF || rv==GWEN_ERROR_IO || rv==GWEN_ERROR_SSL) {
-        DBG_INFO(GWEN_LOGDOMAIN,
-                 "We received an error, but we still got data, "
-                 "so we ignore the error here");
-      }
-      else {
-        DBG_INFO(GWEN_LOGDOMAIN, "No message received (%d)", rv);
-        GWEN_Gui_ProgressLog(0,
-                             GWEN_LoggerLevel_Error,
-                             I18N("No message received"));
-        return rv;
-      }
-    }
-    else {
-      DBG_INFO(GWEN_LOGDOMAIN, "No message received (%d)", rv);
-      GWEN_Gui_ProgressLog(0,
-                           GWEN_LoggerLevel_Error,
-                           I18N("No message received"));
-      return rv;
-    }
+    DBG_INFO(GWEN_LOGDOMAIN, "Error receiving HTTP body (%d)", rv);
+    GWEN_Gui_ProgressLog(0,
+                         GWEN_LoggerLevel_Error,
+                         I18N("No message received"));
+    return rv;
+  }
+  if (xio->readMode!=GWEN_SyncIo_Http_Mode_Idle || (bodySize!=-1 && bytesRead<bodySize)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete HTTP body received (%d / %d, mode=%d)",
+              bytesRead, bodySize, xio->readMode);
+    return GWEN_ERROR_EOF;
   }
 
   if (GWEN_SyncIo_GetFlags(sio) & GWEN_SYNCIO_FLAGS_PASSIVE)
@@ -1525,23 +1894,24 @@ int GWEN_SyncIo_Http_RecvBodyToSio(GWEN_SYNCIO *sio, GWEN_SYNCIO *sout)
     }
     while (rv==GWEN_ERROR_INTERRUPTED);
 
-    if (rv==0)
+    if (rv==0) {
+      if (xio->readMode!=GWEN_SyncIo_Http_Mode_Idle) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "HTTP response truncated before body completion (mode=%d)",
+                  xio->readMode);
+        rv=GWEN_ERROR_EOF;
+      }
       break;
+    }
     else if (rv<0) {
-      if (rv==GWEN_ERROR_EOF) {
-        if (bodySize!=-1 && bytesRead<bodySize) {
-          DBG_ERROR(GWEN_LOGDOMAIN,
-                    "EOF met prematurely (%d < %d)",
-                    bytesRead, bodySize);
-          GWEN_Gui_ProgressEnd(pid);
-          return GWEN_ERROR_EOF;
-        }
+      if (rv==GWEN_ERROR_EOF && bodySize!=-1 && bytesRead<bodySize) {
+        DBG_ERROR(GWEN_LOGDOMAIN,
+                  "EOF met prematurely (%d < %d)",
+                  bytesRead, bodySize);
       }
       else {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-        /*return rv;*/
-        break;
       }
+      break;
     }
     else {
       int rv2;
@@ -1554,12 +1924,19 @@ int GWEN_SyncIo_Http_RecvBodyToSio(GWEN_SYNCIO *sio, GWEN_SYNCIO *sout)
       }
       if (firstRead) {
         GWEN_DB_NODE *db;
+        int isChunked=0;
 
         db=GWEN_SyncIo_Http_GetDbHeaderIn(sio);
-        bodySize=GWEN_DB_GetIntValue(db, "Content-length", 0, -1);
-
-        if (bodySize!=-1)
-          GWEN_Gui_ProgressSetTotal(pid, bodySize);
+        if (_parseTransferEncoding(db, &isChunked)==0 && !isChunked) {
+          bodySize=GWEN_DB_GetIntValue(db, "Content-length", 0, -1);
+          if (bodySize!=-1)
+            GWEN_Gui_ProgressSetTotal(pid, bodySize);
+        }
+      }
+      if (bytesRead>INT_MAX-rv) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "HTTP body size exceeds maximum");
+        GWEN_Gui_ProgressEnd(pid);
+        return GWEN_ERROR_BUFFER_OVERFLOW;
       }
       bytesRead+=rv;
 
@@ -1581,28 +1958,16 @@ int GWEN_SyncIo_Http_RecvBodyToSio(GWEN_SYNCIO *sio, GWEN_SYNCIO *sout)
 
 
   if (rv<0) {
-    if (bytesRead) {
-      /* data received, check for common error codes */
-      if (rv==GWEN_ERROR_EOF || rv==GWEN_ERROR_IO || rv==GWEN_ERROR_SSL) {
-        DBG_INFO(GWEN_LOGDOMAIN,
-                 "We received an error, but we still got data, "
-                 "so we ignore the error here");
-      }
-      else {
-        DBG_INFO(GWEN_LOGDOMAIN, "No message received (%d)", rv);
-        GWEN_Gui_ProgressLog(0,
-                             GWEN_LoggerLevel_Error,
-                             I18N("No message received"));
-        return rv;
-      }
-    }
-    else {
-      DBG_INFO(GWEN_LOGDOMAIN, "No message received (%d)", rv);
-      GWEN_Gui_ProgressLog(0,
-                           GWEN_LoggerLevel_Error,
-                           I18N("No message received"));
-      return rv;
-    }
+    DBG_INFO(GWEN_LOGDOMAIN, "Error receiving HTTP body (%d)", rv);
+    GWEN_Gui_ProgressLog(0,
+                         GWEN_LoggerLevel_Error,
+                         I18N("No message received"));
+    return rv;
+  }
+  if (xio->readMode!=GWEN_SyncIo_Http_Mode_Idle || (bodySize!=-1 && bytesRead<bodySize)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Incomplete HTTP body received (%d / %d, mode=%d)",
+              bytesRead, bodySize, xio->readMode);
+    return GWEN_ERROR_EOF;
   }
 
   if (GWEN_SyncIo_GetFlags(sio) & GWEN_SYNCIO_FLAGS_PASSIVE)

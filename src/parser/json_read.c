@@ -37,12 +37,14 @@
 
 #include <ctype.h>
 
+#define GWEN_JSON_MAX_DEPTH 256
 
 
-static GWEN_JSON_ELEM *_readObject(const char *s, const char **next);
-static GWEN_JSON_ELEM *_readArray(const char *s, const char **next);
+
+static GWEN_JSON_ELEM *_readObject(const char *s, const char **next, int depth);
+static GWEN_JSON_ELEM *_readArray(const char *s, const char **next, int depth);
 static int _readKey(const char *s, GWEN_BUFFER *buf, const char **next);
-static GWEN_JSON_ELEM *_readValue(const char *s, const char **next);
+static GWEN_JSON_ELEM *_readValue(const char *s, const char **next, int depth);
 static int _readSimpleValueAndReturnType(const char *s, GWEN_BUFFER *buf, const char **next);
 static int _readTokenUntilChar(const char *s, GWEN_BUFFER *buf, int c, const char **next);
 static int _readQuotedToken(const char *s, GWEN_BUFFER *buf, const char **next);
@@ -52,13 +54,15 @@ static int _readQuotedToken(const char *s, GWEN_BUFFER *buf, const char **next);
 
 GWEN_JSON_ELEM *GWEN_JsonElement_fromString(const char *s)
 {
-  while(*s && isspace(*s))
+  if (s==NULL)
+    return NULL;
+  while(*s && isspace((unsigned char)*s))
     s++;
   if (*s=='{') {
     GWEN_JSON_ELEM *jeObject;
 
     s++;
-    jeObject=_readObject(s, &s);
+    jeObject=_readObject(s, &s, 0);
     if (jeObject==NULL) {
       DBG_INFO(GWEN_LOGDOMAIN, "here");
       return NULL;
@@ -73,10 +77,15 @@ GWEN_JSON_ELEM *GWEN_JsonElement_fromString(const char *s)
 
 
 
-GWEN_JSON_ELEM *_readObject(const char *s, const char **next)
+GWEN_JSON_ELEM *_readObject(const char *s, const char **next, int depth)
 {
   GWEN_BUFFER *buf;
   GWEN_JSON_ELEM *jeObject;
+
+  if (depth>=GWEN_JSON_MAX_DEPTH) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "JSON nesting depth exceeds maximum (%d)", GWEN_JSON_MAX_DEPTH);
+    return NULL;
+  }
 
   jeObject=GWEN_JsonElement_new(GWEN_JSON_ELEMTYPE_OBJECT, NULL);
   buf=GWEN_Buffer_new(0, 64, 0, 1);
@@ -85,7 +94,7 @@ GWEN_JSON_ELEM *_readObject(const char *s, const char **next)
     GWEN_JSON_ELEM *jeKey;
     GWEN_JSON_ELEM *jeValue;
 
-    while(*s && isspace(*s))
+    while(*s && isspace((unsigned char)*s))
       s++;
     if (!*s || *s=='}')
       break;
@@ -101,10 +110,10 @@ GWEN_JSON_ELEM *_readObject(const char *s, const char **next)
     jeKey=GWEN_JsonElement_new(GWEN_JSON_ELEMTYPE_KEY, GWEN_Buffer_GetStart(buf));
     GWEN_JsonElement_Tree2_AddChild(jeObject, jeKey);
 
-    while(*s && isspace(*s))
+    while(*s && isspace((unsigned char)*s))
       s++;
 
-    jeValue=_readValue(s, &s);
+    jeValue=_readValue(s, &s, depth+1);
     if (jeValue==NULL) {
       DBG_INFO(GWEN_LOGDOMAIN, "here");
       GWEN_Buffer_free(buf);
@@ -113,7 +122,7 @@ GWEN_JSON_ELEM *_readObject(const char *s, const char **next)
     }
     GWEN_JsonElement_Tree2_AddChild(jeKey, jeValue);
 
-    while(*s && isspace(*s))
+    while(*s && isspace((unsigned char)*s))
       s++;
 
     if (*s!=',')
@@ -135,20 +144,25 @@ GWEN_JSON_ELEM *_readObject(const char *s, const char **next)
 
 
 
-GWEN_JSON_ELEM *_readArray(const char *s, const char **next)
+GWEN_JSON_ELEM *_readArray(const char *s, const char **next, int depth)
 {
   GWEN_JSON_ELEM *jeArray;
+
+  if (depth>=GWEN_JSON_MAX_DEPTH) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "JSON nesting depth exceeds maximum (%d)", GWEN_JSON_MAX_DEPTH);
+    return NULL;
+  }
 
   jeArray=GWEN_JsonElement_new(GWEN_JSON_ELEMTYPE_ARRAY, NULL);
   while(*s) {
     GWEN_JSON_ELEM *jeValue;
 
-    while(*s && isspace(*s))
+    while(*s && isspace((unsigned char)*s))
       s++;
     if (!*s || *s==']')
       break;
 
-    jeValue=_readValue(s, &s);
+    jeValue=_readValue(s, &s, depth+1);
     if (jeValue==NULL) {
       DBG_INFO(GWEN_LOGDOMAIN, "here");
       GWEN_JsonElement_free(jeArray);
@@ -156,7 +170,7 @@ GWEN_JSON_ELEM *_readArray(const char *s, const char **next)
     }
     GWEN_JsonElement_Tree2_AddChild(jeArray, jeValue);
 
-    while(*s && isspace(*s))
+    while(*s && isspace((unsigned char)*s))
       s++;
 
     if (*s!=',')
@@ -182,7 +196,7 @@ int _readKey(const char *s, GWEN_BUFFER *buf, const char **next)
   int rv;
 
   /* skip blanks */
-  while(*s && isspace(*s))
+  while(*s && isspace((unsigned char)*s))
     s++;
   if (!(*s))
     return GWEN_ERROR_NO_DATA;
@@ -204,7 +218,7 @@ int _readKey(const char *s, GWEN_BUFFER *buf, const char **next)
     return GWEN_ERROR_BAD_DATA;
   }
   s++;
-  while(*s && isspace(*s))
+  while(*s && isspace((unsigned char)*s))
     s++;
   if (*s!=':') {
     DBG_INFO(GWEN_LOGDOMAIN, "missing colon char");
@@ -219,16 +233,16 @@ int _readKey(const char *s, GWEN_BUFFER *buf, const char **next)
 
 
 
-GWEN_JSON_ELEM *_readValue(const char *s, const char **next)
+GWEN_JSON_ELEM *_readValue(const char *s, const char **next, int depth)
 {
   GWEN_JSON_ELEM *jeValue=NULL;
 
   /* skip blanks */
-  while(*s && isspace(*s))
+  while(*s && isspace((unsigned char)*s))
     s++;
   if (*s=='{') {
     s++;
-    jeValue=_readObject(s, &s);
+    jeValue=_readObject(s, &s, depth);
     if (jeValue==NULL) {
       DBG_INFO(GWEN_LOGDOMAIN, "error reading object");
       return NULL;
@@ -236,7 +250,7 @@ GWEN_JSON_ELEM *_readValue(const char *s, const char **next)
   }
   else if (*s=='[') {
     s++;
-    jeValue=_readArray(s, &s);
+    jeValue=_readArray(s, &s, depth);
     if (jeValue==NULL) {
       DBG_INFO(GWEN_LOGDOMAIN, "error reading array");
       return NULL;
@@ -272,7 +286,7 @@ int _readSimpleValueAndReturnType(const char *s, GWEN_BUFFER *buf, const char **
   int elementType=GWEN_JSON_ELEMTYPE_UNKNOWN;
 
   /* skip blanks */
-  while(*s && isspace(*s))
+  while(*s && isspace((unsigned char)*s))
     s++;
   if (!(*s))
     return GWEN_ERROR_NO_DATA;
@@ -304,7 +318,7 @@ int _readSimpleValueAndReturnType(const char *s, GWEN_BUFFER *buf, const char **
     }
     /* determine type */
     p=GWEN_Buffer_GetStart(buf)+pos;
-    if (*p=='-' || *p=='.' || isdigit(*p)) {
+    if (*p=='-' || *p=='.' || isdigit((unsigned char)*p)) {
       elementType=GWEN_JSON_ELEMTYPE_NUM;
     }
     else if (strcasecmp(p, "TRUE")==0 || strcasecmp(p, "FALSE")==0) {
@@ -338,7 +352,7 @@ int _readTokenUntilChar(const char *s, GWEN_BUFFER *buf, int c, const char **nex
       else {
 	if (*s==c || strchr(",:{}[]", *s)!=NULL)
           break;
-        if (!iscntrl(*s)) {
+        if (!iscntrl((unsigned char)*s)) {
           GWEN_Buffer_AppendByte(buf, *s);
           bytesAdded++;
         }

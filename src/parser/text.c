@@ -77,12 +77,12 @@ static const GWEN_TEXT_ESCAPE_ENTRY gwen_text__xml_escape_chars[]= {
  */
 
 static int _splitVariableNameInNameAndIndex(const char *s, char **pVariableName, int *pMaxLen);
-static int _cmpSegment(const char *w, unsigned int *wpos,
-                       const char *p, unsigned int *ppos,
+static int _cmpSegment(const char *w, size_t wlength, unsigned int *wpos,
+                       const char *p, size_t plength, unsigned int *ppos,
                        int sensecase,
                        unsigned int *matches);
-static int _findSegment(const char *w, unsigned int *wpos,
-                        const char *p, unsigned int *ppos,
+static int _findSegment(const char *w, size_t wlength, unsigned int *wpos,
+                        const char *p, size_t plength, unsigned int *ppos,
                         int sensecase,
                         unsigned int *matches);
 static double _checkSimilarity(const char *s1, const char *s2, int ign);
@@ -1115,26 +1115,21 @@ const char *GWEN_Text_StrCaseStr(const char *haystack, const char *needle)
 
 
 
-int _cmpSegment(const char *w, unsigned int *wpos,
-                const char *p, unsigned int *ppos,
+int _cmpSegment(const char *w, size_t wlength, unsigned int *wpos,
+                const char *p, size_t plength, unsigned int *ppos,
                 int sensecase,
                 unsigned int *matches)
 {
-  char a;
-  char b;
-  unsigned wlength;
-  unsigned plength;
-
+  unsigned char a;
+  unsigned char b;
   unsigned int _wpos = *wpos, _ppos = *ppos, _matches = *matches;
 
   a=0;
   b=0;
-  wlength=strlen(w);
-  plength=strlen(p);
 
   while (_wpos<wlength && _ppos<plength) {
-    a=w[_wpos];
-    b=p[_ppos];
+    a=(unsigned char)w[_wpos];
+    b=(unsigned char)p[_ppos];
     if (b=='*') {
       *wpos = _wpos;
       *ppos = _ppos;
@@ -1142,8 +1137,8 @@ int _cmpSegment(const char *w, unsigned int *wpos,
       return 1;
     }
     if (!sensecase) {
-      a=toupper(a);
-      b=toupper(b);
+      a=(unsigned char)toupper(a);
+      b=(unsigned char)toupper(b);
     }
     /* count matches */
     if (a==b)
@@ -1181,15 +1176,13 @@ int _cmpSegment(const char *w, unsigned int *wpos,
 
 
 
-int _findSegment(const char *w, unsigned int *wpos,
-                 const char *p, unsigned int *ppos,
+int _findSegment(const char *w, size_t wlength, unsigned int *wpos,
+                 const char *p, size_t plength, unsigned int *ppos,
                  int sensecase,
                  unsigned int *matches)
 {
   unsigned int lwpos, lppos, lmatches;
-  unsigned wlength;
 
-  wlength=strlen(w);
   lwpos=*wpos;
   lppos=*ppos;
   lmatches=*matches;
@@ -1197,7 +1190,7 @@ int _findSegment(const char *w, unsigned int *wpos,
     *ppos=lppos;
     *wpos=lwpos;
     *matches=lmatches;
-    if (_cmpSegment(w, wpos, p, ppos, sensecase, matches))
+    if (_cmpSegment(w, wlength, wpos, p, plength, ppos, sensecase, matches))
       return 1;
     lwpos++;
   }
@@ -1210,27 +1203,32 @@ int GWEN_Text_ComparePattern(const char *w, const char *p, int sensecase)
   unsigned int ppos;
   unsigned int wpos;
   unsigned int matches;
-  unsigned int plength;
+  size_t wlength;
+  size_t plength;
+
+  if (w==NULL || p==NULL)
+    return -1;
 
   ppos=wpos=matches=0;
+  wlength=strlen(w);
   plength=strlen(p);
 
   /* compare until first occurrence of '*' */
-  if (!_cmpSegment(w, &wpos, p, &ppos, sensecase, &matches)) {
+  if (!_cmpSegment(w, wlength, &wpos, p, plength, &ppos, sensecase, &matches)) {
     return -1;
   }
 
   while (1) {
     /* if pattern ends we have done it */
     if (ppos>=plength)
-      return matches;
+      return (int)matches;
     /* skip '*' in pattern */
     ppos++;
     /* if pattern ends behind '*' the word matches */
     if (ppos>=plength)
-      return matches;
+      return (int)matches;
     /* find next matching segment */
-    if (!_findSegment(w, &wpos, p, &ppos, sensecase, &matches)) {
+    if (!_findSegment(w, wlength, &wpos, p, plength, &ppos, sensecase, &matches)) {
       return -1;
     }
   } /* while */
@@ -1519,19 +1517,19 @@ int GWEN_Text_UnescapeToBufferTolerant(const char *src, GWEN_BUFFER *buf)
 
     int charHandled=0;
     if (*src=='%') {
-      if (strlen(src)>2) {
+      if (src[1] && src[2]) {
         unsigned char d1, d2;
         unsigned char c;
 
-        if (isxdigit((int)src[1]) && isxdigit((int)src[2])) {
+        if (isxdigit((unsigned char)src[1]) && isxdigit((unsigned char)src[2])) {
           /* skip '%' */
           src++;
           /* read first digit */
-          d1=(unsigned char)(toupper(*src));
+          d1=(unsigned char)(toupper((unsigned char)*src));
 
           /* get second digit */
           src++;
-          d2=(unsigned char)(toupper(*src));
+          d2=(unsigned char)(toupper((unsigned char)*src));
           /* compute character */
           d1-='0';
           if (d1>9)

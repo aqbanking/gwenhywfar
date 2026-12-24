@@ -36,6 +36,8 @@
 
 #include <ctype.h>
 
+#define GWEN_PATH_MAX_DEPTH 256
+
 
 
 /* ------------------------------------------------------------------------------------------------
@@ -65,13 +67,19 @@ void *GWEN_Path_Handle(const char *path,
   GWEN_BUFFER *buf1;
   unsigned int origflags;
   int startAtRoot;
+  unsigned int depth=0;
+
+  if (path==NULL)
+    return 0;
 
   origflags=flags;
 
   buf1=GWEN_Buffer_new(0, 128, 0, 1);
+  if (buf1==NULL)
+    return 0;
 
   /* skip leading blanks */
-  while (*path && isspace((int)*path))
+  while (*path && isspace((unsigned char)*path))
     path++;
 
   /* skip leading slashes */
@@ -83,6 +91,11 @@ void *GWEN_Path_Handle(const char *path,
   } /* while */
 
   while (*path) {
+    if (++depth>GWEN_PATH_MAX_DEPTH) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Path nesting depth exceeds maximum (%u)", (unsigned int)GWEN_PATH_MAX_DEPTH);
+      GWEN_Buffer_free(buf1);
+      return 0;
+    }
     GWEN_Buffer_Reset(buf1);
 
     flags=origflags &
@@ -113,6 +126,7 @@ void *GWEN_Path_Handle(const char *path,
            * is to be found then this would be an error, because the path
            * ends in a group instead of an entry */
           DBG_DEBUG(GWEN_LOGDOMAIN, "Path ends with a group while an entry is wanted");
+          GWEN_Buffer_free(buf1);
           return 0;
         }
         /* other wise simply mark this element as the last one */
@@ -215,13 +229,19 @@ void *GWEN_Path_HandleWithIdx(const char *path,
   GWEN_BUFFER *buf1;
   unsigned int origflags;
   int startAtRoot;
+  unsigned int depth=0;
+
+  if (path==NULL)
+    return 0;
 
   origflags=flags;
 
   buf1=GWEN_Buffer_new(0, 128, 0, 1);
+  if (buf1==NULL)
+    return 0;
 
   /* skip leading blanks */
-  while (*path && isspace((int)*path))
+  while (*path && isspace((unsigned char)*path))
     path++;
 
   /* skip leading slashes */
@@ -235,6 +255,11 @@ void *GWEN_Path_HandleWithIdx(const char *path,
   while (*path) {
     int idx;
 
+    if (++depth>GWEN_PATH_MAX_DEPTH) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Path nesting depth exceeds maximum (%u)", (unsigned int)GWEN_PATH_MAX_DEPTH);
+      GWEN_Buffer_free(buf1);
+      return 0;
+    }
     idx=0;
     GWEN_Buffer_Reset(buf1);
 
@@ -294,6 +319,7 @@ void *GWEN_Path_HandleWithIdx(const char *path,
            * is to be found then this would be an error, because the path
            * ends in a group instead of an entry */
           DBG_DEBUG(GWEN_LOGDOMAIN, "Path ends with a group while an entry is wanted");
+          GWEN_Buffer_free(buf1);
           return 0;
         }
         /* other wise simply mark this element as the last one */
