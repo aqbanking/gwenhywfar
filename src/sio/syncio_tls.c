@@ -1423,7 +1423,7 @@ int GWEN_SyncIo_Tls_GetPeerCert(GWEN_SYNCIO *sio)
   }
 
   /* host name */
-  if (xio->hostName) {
+  if (xio->hostName && *(xio->hostName)) {
     ASN1_OCTET_STRING *ip;
     int matches;
 
@@ -1448,6 +1448,9 @@ int GWEN_SyncIo_Tls_GetPeerCert(GWEN_SYNCIO *sio)
   else {
     DBG_WARN(GWEN_LOGDOMAIN, "Hostname is not set, unable to verify the sender");
     GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Warning, I18N("No hostname to verify the sender!"));
+    if (!(GWEN_SyncIo_GetFlags(sio) & GWEN_SYNCIO_FLAGS_PASSIVE)) {
+      errFlags|=GWEN_SSL_CERT_FLAGS_BAD_HOSTNAME;
+    }
   }
 
   /* activation and expiration time */
@@ -2101,6 +2104,8 @@ int GWEN_SyncIo_Tls_GetPeerCert(GWEN_SYNCIO *sio)
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "gnutls_certificate_verify_peers2: %d (%s)", rv, gnutls_strerror(rv));
     GWEN_SslCertDescr_free(certDescr);
+    if (rv==GNUTLS_E_NO_CERTIFICATE_FOUND)
+      return GWEN_ERROR_NO_DATA;
     return GWEN_ERROR_SSL_SECURITY;
   }
 
@@ -2139,9 +2144,20 @@ int GWEN_SyncIo_Tls_GetPeerCert(GWEN_SYNCIO *sio)
     errFlags|=GWEN_SSL_CERT_FLAGS_REVOKED;
   }
 
+  if (status & ~(unsigned int)(GNUTLS_CERT_SIGNER_NOT_FOUND |
+                               GNUTLS_CERT_SIGNATURE_FAILURE |
+                               GNUTLS_CERT_INVALID |
+                               GNUTLS_CERT_REVOKED)) {
+    DBG_INFO(GWEN_LOGDOMAIN, "Certificate verification failed with status 0x%x", status);
+    GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Warning,
+                         I18N("Certificate verification failed"));
+    errFlags|=GWEN_SSL_CERT_FLAGS_INVALID;
+  }
+
   cert_list=gnutls_certificate_get_peers(xio->session, &cert_list_size);
   if (cert_list==NULL || cert_list_size==0) {
     DBG_INFO(GWEN_LOGDOMAIN, "No peer certificates found");
+    GWEN_SslCertDescr_free(certDescr);
     return GWEN_ERROR_NO_DATA;
   }
 
@@ -2152,12 +2168,14 @@ int GWEN_SyncIo_Tls_GetPeerCert(GWEN_SYNCIO *sio)
     rv=gnutls_x509_crt_init(&cert);
     if (rv!=0) {
       DBG_INFO(GWEN_LOGDOMAIN, "gnutls_x509_crt_init: %d (%s)", rv, gnutls_strerror(rv));
+      GWEN_SslCertDescr_free(certDescr);
       return GWEN_ERROR_GENERIC;
     }
 
-    rv=gnutls_x509_crt_import(cert, &cert_list[0], GNUTLS_X509_FMT_DER); /* TODO: shouldn't we use the index?? */
+    rv=gnutls_x509_crt_import(cert, &cert_list[i], GNUTLS_X509_FMT_DER);
     if (rv!=0) {
       DBG_INFO(GWEN_LOGDOMAIN, "gnutls_x509_crt_import: %d (%s)", rv, gnutls_strerror(rv));
+      GWEN_SslCertDescr_free(certDescr);
       gnutls_x509_crt_deinit(cert);
       return GWEN_ERROR_GENERIC;
     }
@@ -2195,9 +2213,9 @@ int GWEN_SyncIo_Tls_GetPeerCert(GWEN_SYNCIO *sio)
 
         GWEN_Buffer_free(kbuf);
         if (n.data)
-          gcry_free(n.data);
+          gnutls_free(n.data);
         if (e.data)
-          gcry_free(e.data);
+          gnutls_free(e.data);
       }
 
       /* get fingerprint (MD5) */
@@ -2273,7 +2291,7 @@ int GWEN_SyncIo_Tls_GetPeerCert(GWEN_SYNCIO *sio)
       }
 
 
-      if (xio->hostName) {
+      if (xio->hostName && *(xio->hostName)) {
         DBG_INFO(GWEN_LOGDOMAIN, "Checking hostname [%s]", xio->hostName);
         if (!gnutls_x509_crt_check_hostname(cert, xio->hostName)) {
           DBG_WARN(GWEN_LOGDOMAIN,
@@ -2291,6 +2309,9 @@ int GWEN_SyncIo_Tls_GetPeerCert(GWEN_SYNCIO *sio)
                  "Hostname is not set, unable to verify the sender");
         GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Warning,
                              I18N("No hostname to verify the sender!"));
+        if (!(lflags & GWEN_SYNCIO_FLAGS_PASSIVE)) {
+          errFlags|=GWEN_SSL_CERT_FLAGS_BAD_HOSTNAME;
+        }
       }
 
     }
@@ -2713,15 +2734,19 @@ int GWENHYWFAR_CB GWEN_SyncIo_Tls_Connect(GWEN_SYNCIO *sio)
     GWEN_SyncIo_SubFlags(sio, GWEN_SYNCIO_TLS_FLAGS_SECURE);
     rv=GWEN_SyncIo_Tls_GetPeerCert(sio);
     if (rv<0) {
-      if (GWEN_SyncIo_GetFlags(sio) & GWEN_SYNCIO_TLS_FLAGS_NEED_PEER_CERT) {
-        DBG_ERROR(GWEN_LOGDOMAIN, "No peer certificate when needed, aborting connection");
+      uint32_t sFlags=GWEN_SyncIo_GetFlags(sio);
+
+      if (!(sFlags & GWEN_SYNCIO_FLAGS_PASSIVE) ||
+          (sFlags & GWEN_SYNCIO_TLS_FLAGS_NEED_PEER_CERT) ||
+          rv!=GWEN_ERROR_NO_DATA) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Peer certificate verification failed (%d), aborting connection", rv);
         GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Disconnected);
         GWEN_SyncIo_Tls_UndoPrepare(sio);
         GWEN_SyncIo_Disconnect(baseIo);
         return GWEN_ERROR_SSL_SECURITY;
       }
       else {
-        DBG_INFO(GWEN_LOGDOMAIN, "SSL connected (insecure)");
+        DBG_INFO(GWEN_LOGDOMAIN, "SSL connected without optional client certificate");
         GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Connected);
         return 0;
       }

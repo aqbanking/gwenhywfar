@@ -344,7 +344,6 @@ int GWEN_HttpSession_Init(GWEN_HTTP_SESSION *sess)
   if (sioTls) {
     if (!(sess->flags & GWEN_HTTP_SESSION_FLAGS_PASSIVE)) {  /* client mode */
       GWEN_SyncIo_AddFlags(sioTls,
-                           GWEN_SYNCIO_TLS_FLAGS_ALLOW_V1_CA_CRT|
                            GWEN_SYNCIO_TLS_FLAGS_ADD_TRUSTED_CAS);
     }
     else { /* server mode */
