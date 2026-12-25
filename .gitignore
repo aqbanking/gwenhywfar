@@ -73,6 +73,7 @@ src/os/windows/system.h
 doc/plugindescr.xsd
 admin/mklistdoc
 checks/checks
+checks/check_text
 doc/inherit/testinherit
 po/*.mo
 src/testlib
