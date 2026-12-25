@@ -117,6 +117,7 @@ plugins/configmgr/dir/dir.xml
 src/crypttoken/*.tm2
 
 patches
+.patches
 gwenhywfar-config-version.cmake
 gwenhywfar-config.cmake
 
