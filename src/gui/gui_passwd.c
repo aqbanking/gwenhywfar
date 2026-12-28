@@ -223,7 +223,10 @@ int _tryReadPasswdViaInputBox(GWEN_GUI *gui,
       int isBad=0;
 
       hbuf=GWEN_Buffer_new(0, 64, 0, 1);
-      GWEN_Gui__HashPair(token, buffer, hbuf);
+      if (GWEN_Gui__HashPair(token, buffer, hbuf)<0) {
+        GWEN_Buffer_free(hbuf);
+        return rv;
+      }
       isBad=GWEN_StringList_HasString(gui->badPasswords, GWEN_Buffer_GetStart(hbuf));
       if (!isBad) {
 	/* password not marked as bad, return it */
@@ -307,7 +310,10 @@ static int GWENHYWFAR_CB GWEN_Gui_Internal_SetPasswordStatus(GWEN_GUI *gui,
 
     /* setting ststus of a specific password/pin */
     hbuf=GWEN_Buffer_new(0, 64, 0, 1);
-    GWEN_Gui__HashPair(token, pin, hbuf);
+    if (GWEN_Gui__HashPair(token, pin, hbuf)<0) {
+      GWEN_Buffer_free(hbuf);
+      return GWEN_ERROR_GENERIC;
+    }
     if (status==GWEN_Gui_PasswordStatus_Bad) {
       GWEN_StringList_AppendString(gui->badPasswords,
 				   GWEN_Buffer_GetStart(hbuf),

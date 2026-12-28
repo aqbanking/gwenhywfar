@@ -423,14 +423,12 @@ void GWEN_List_PopFront(GWEN_LIST *l)
 
 void GWEN_List_Clear(GWEN_LIST *l)
 {
-  /* GWEN__LISTPTR *lp; */
-
   assert(l);
   if (l->listPtr->refCount>1) {
     GWEN__LISTPTR *nlp;
 
-    /* only copy the list if someone else is using it */
-    nlp=GWEN__ListPtr_dup(l->listPtr);
+    /* detach from shared list and replace with an empty one */
+    nlp=GWEN__ListPtr_new();
     GWEN__ListPtr_free(l->listPtr);
     l->listPtr=nlp;
   }

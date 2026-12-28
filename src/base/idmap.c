@@ -139,6 +139,7 @@ void GWEN_IdMap_Clear(GWEN_IDMAP *map)
   if (map->freeDataFn)
     map->freeDataFn(map);
   map->algoData=0;
+  map->count=0;
 
   switch (map->algo) {
   case GWEN_IdMapAlgo_Hex4:
@@ -299,9 +300,11 @@ GWEN_IDMAP_RESULT GWEN_IdMapHex4_Insert(GWEN_IDMAP *map,
   t=(GWEN_IDMAP_HEX4_TABLE *) *p;
 
   p=&(t->ptrs[id & 0xf]);
-  *p=ptr;
 
   if (ptr==0) {
+    if (*p==0)
+      return GWEN_IdMapResult_NotFound;
+    *p=0;
     assert(map->count);
     map->count--;
     /* do some cleanup */
@@ -325,8 +328,11 @@ GWEN_IDMAP_RESULT GWEN_IdMapHex4_Insert(GWEN_IDMAP *map,
       t=parent;
     }
   }
-  else
-    map->count++;
+  else {
+    if (*p==0)
+      map->count++;
+    *p=ptr;
+  }
 
   return GWEN_IdMapResult_Ok;
 }
@@ -421,8 +427,7 @@ GWEN_IDMAP_HEX4_TABLE *GWEN_IdMapHex4__GetFirstTable(GWEN_IDMAP_HEX4_TABLE *t,
   uint32_t id;
   int i;
 
-  /* id=*pid; */
-  id=0;
+  id=*pid;
   for (i=0; i<16; i++) {
     if (t->ptrs[i]) {
       uint32_t lid;
@@ -506,7 +511,7 @@ GWEN_IDMAP_RESULT GWEN_IdMapHex4_FindFirst(const GWEN_IDMAP *map,
 
   GWEN_IDMAP_HEX4_TABLE *t;
   GWEN_IDMAP_HEX4 *xmap;
-  uint32_t id;
+  uint32_t id=0;
 
   xmap=(GWEN_IDMAP_HEX4 *)map->algoData;
 
@@ -533,7 +538,8 @@ GWEN_IDMAP_RESULT GWEN_IdMapHex4_FindNext(const GWEN_IDMAP *map,
   id=*pid;
 
   t=GWEN_IdMapHex4__GetTable(xmap->table, id);
-  assert(t);
+  if (t==NULL)
+    return GWEN_IdMapResult_NotFound;
 
   t=GWEN_IdMapHex4__GetNextTable(t, &id, 1);
   if (t) {

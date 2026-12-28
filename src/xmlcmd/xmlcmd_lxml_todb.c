@@ -283,13 +283,13 @@ int _handleXmlEnter(GWEN_XMLCOMMANDER *cmd, GWEN_XMLNODE *xmlNode)
   GWEN_XmlCommanderLibXml_EnterDocNode(cmd, n);
 
   rv=GWEN_XmlCommander_HandleChildren(cmd, xmlNode);
+
+  /* leave given document node, re-select previously active one, thus restoring status from the beginning */
+  GWEN_XmlCommanderLibXml_LeaveDocNode(cmd);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     return rv;
   }
-
-  /* leave given document node, re-select previously active one, thus restoring status from the beginning */
-  GWEN_XmlCommanderLibXml_LeaveDocNode(cmd);
   return 0;
 }
 
@@ -351,7 +351,16 @@ int _handleDbCreateAndEnterGroup(GWEN_XMLCOMMANDER *cmd, GWEN_XMLNODE *xmlNode)
   dbLast=GWEN_XmlCommanderLibXml_GetCurrentDbGroup(cmd);
 
   /* create group */
-  GWEN_XmlCommanderLibXml_SetCurrentDbGroup(cmd, GWEN_DB_GetGroup(dbLast, GWEN_PATH_FLAGS_CREATE_GROUP, name));
+  {
+    GWEN_DB_NODE *dbNew;
+
+    dbNew=GWEN_DB_GetGroup(dbLast, GWEN_PATH_FLAGS_CREATE_GROUP, name);
+    if (dbNew==NULL) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Could not create group \"%s\"", name);
+      return GWEN_ERROR_GENERIC;
+    }
+    GWEN_XmlCommanderLibXml_SetCurrentDbGroup(cmd, dbNew);
+  }
 
   /* handle children (nothing special here) */
   rv=GWEN_XmlCommander_HandleChildren(cmd, xmlNode);
@@ -387,6 +396,10 @@ int _handleDbCreateAndEnterTempGroup(GWEN_XMLCOMMANDER *cmd, GWEN_XMLNODE *xmlNo
 
   /* create group */
   dbCurrent=GWEN_DB_GetGroup(dbLast, GWEN_PATH_FLAGS_CREATE_GROUP, name);
+  if (dbCurrent==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Could not create temp group \"%s\"", name);
+    return GWEN_ERROR_GENERIC;
+  }
   GWEN_XmlCommanderLibXml_SetCurrentTempDbGroup(cmd, dbCurrent);
 
   /* handle children (nothing special here) */
@@ -432,8 +445,12 @@ int _handleDbSetCharValue_internal(GWEN_XMLCOMMANDER *cmd, GWEN_XMLNODE *xmlNode
       GWEN_Buffer_free(dbuf);
       return rv;
     }
-    _convertAndSetCharValue(cmd, xmlNode, dbCurrent, GWEN_Buffer_GetStart(dbuf));
+    rv=_convertAndSetCharValue(cmd, xmlNode, dbCurrent, GWEN_Buffer_GetStart(dbuf));
     GWEN_Buffer_free(dbuf);
+    if (rv<0) {
+      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      return rv;
+    }
   }
   else {
     const char *path;
@@ -446,7 +463,13 @@ int _handleDbSetCharValue_internal(GWEN_XMLCOMMANDER *cmd, GWEN_XMLNODE *xmlNode
 
     value=GWEN_XmlCommanderLibXml_GetXmlCharValueByPath(GWEN_XmlCommanderLibXml_GetCurrentDocNode(cmd), path, NULL);
     if (value && *value) {
-      _convertAndSetCharValue(cmd, xmlNode, dbCurrent, value);
+      int rv;
+
+      rv=_convertAndSetCharValue(cmd, xmlNode, dbCurrent, value);
+      if (rv<0) {
+        DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+        return rv;
+      }
     }
   }
 

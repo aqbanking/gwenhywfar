@@ -66,6 +66,7 @@ struct GWEN_SYNCIO_TLS {
 #else
   gnutls_session_t session;
   gnutls_certificate_credentials_t credentials;
+  gnutls_dh_params_t dhParams;
 #endif
 
   int prepared;

@@ -37,6 +37,7 @@
 #include <gwenhywfar/debug.h>
 
 #include <assert.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -334,6 +335,11 @@ int GWEN_SyncIo_WriteForced(GWEN_SYNCIO *sio,
   else {
     uint32_t todo;
 
+    if (size>(uint32_t)INT_MAX) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Write size exceeds INT_MAX (%u)", (unsigned int)size);
+      return GWEN_ERROR_INVALID;
+    }
+
     todo=size;
     while (todo) {
       int rv;
@@ -351,7 +357,7 @@ int GWEN_SyncIo_WriteForced(GWEN_SYNCIO *sio,
       buffer+=rv;
     }
 
-    return size;
+    return (int)size;
   }
 }
 
@@ -362,6 +368,11 @@ int GWEN_SyncIo_ReadForced(GWEN_SYNCIO *sio,
                            uint32_t size)
 {
   uint32_t todo;
+
+  if (size>(uint32_t)INT_MAX) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Read size exceeds INT_MAX (%u)", (unsigned int)size);
+    return GWEN_ERROR_INVALID;
+  }
 
   todo=size;
   while (todo) {
@@ -384,7 +395,7 @@ int GWEN_SyncIo_ReadForced(GWEN_SYNCIO *sio,
     buffer+=rv;
   }
 
-  return size;
+  return (int)size;
 }
 
 
@@ -392,8 +403,14 @@ int GWEN_SyncIo_ReadForced(GWEN_SYNCIO *sio,
 int GWEN_SyncIo_WriteString(GWEN_SYNCIO *sio, const char *s)
 {
   int rv;
+  size_t slen;
 
-  rv=GWEN_SyncIo_WriteForced(sio, (const uint8_t *) s, s?strlen(s):0);
+  slen=s?strlen(s):0;
+  if (slen>(size_t)INT_MAX) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "String too large to write");
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
+  rv=GWEN_SyncIo_WriteForced(sio, (const uint8_t *) s, (uint32_t)slen);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     return rv;
@@ -478,6 +495,11 @@ int GWEN_SyncIo_Helper_PartiallyReadFile(const char *fName, uint8_t *buffer, uin
   GWEN_SYNCIO *sio;
   uint32_t todo;
   int rv;
+
+  if (size>(uint32_t)INT_MAX) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Read size exceeds INT_MAX (%u)", (unsigned int)size);
+    return GWEN_ERROR_INVALID;
+  }
 
   /* open file */
   sio=GWEN_SyncIo_File_new(fName, GWEN_SyncIo_File_CreationMode_OpenExisting);
@@ -587,8 +609,17 @@ int GWEN_SyncIo_Helper_WriteFile(const char *fName, const uint8_t *ptrSource, ui
 {
   GWEN_SYNCIO *sio;
   int rv;
-  int64_t bytesWritten=0;
-  int64_t bytesLeft;
+  uint64_t bytesWritten=0;
+  uint64_t bytesLeft;
+
+  if (lenSource>0 && ptrSource==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid NULL source buffer for non-empty write");
+    return GWEN_ERROR_INVALID;
+  }
+  if (lenSource>(uint64_t)INT_MAX) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "File write exceeds maximum supported size");
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
 
   /* open file */
   sio=GWEN_SyncIo_File_new(fName, GWEN_SyncIo_File_CreationMode_CreateNew);
@@ -606,8 +637,11 @@ int GWEN_SyncIo_Helper_WriteFile(const char *fName, const uint8_t *ptrSource, ui
   /* write file */
   bytesLeft=lenSource;
   while (bytesLeft>0) {
+    uint32_t chunk;
+
+    chunk=(bytesLeft>(uint64_t)INT_MAX)?(uint32_t)INT_MAX:(uint32_t)bytesLeft;
     do {
-      rv=GWEN_SyncIo_Write(sio, ptrSource, bytesLeft);
+      rv=GWEN_SyncIo_Write(sio, ptrSource, chunk);
     }
     while (rv==GWEN_ERROR_INTERRUPTED);
 
@@ -624,15 +658,15 @@ int GWEN_SyncIo_Helper_WriteFile(const char *fName, const uint8_t *ptrSource, ui
       return GWEN_ERROR_IO;
     }
     ptrSource+=rv;
-    bytesWritten+=rv;
-    bytesLeft-=rv;
+    bytesWritten+=(uint64_t)rv;
+    bytesLeft-=(uint64_t)rv;
   }
 
   /* close file */
   GWEN_SyncIo_Disconnect(sio);
   GWEN_SyncIo_free(sio);
 
-  return bytesWritten;
+  return (int)bytesWritten;
 }
 
 

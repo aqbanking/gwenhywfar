@@ -744,7 +744,7 @@ GWEN_XMLNODE *GWEN_XMLNode_FindTag(const GWEN_XMLNODE *n,
                                    const char *pvalue)
 {
   while (n) {
-    if (-1!=GWEN_Text_ComparePattern(n->data, tname, 0)) {
+    if (n->data && tname && -1!=GWEN_Text_ComparePattern(n->data, tname, 0)) {
       if (pname) {
         const char *p;
 
@@ -1167,7 +1167,7 @@ int GWEN_XMLNode_GetXPath(const GWEN_XMLNODE *n1,
     /* count occurences of this tag in this level */
     idx=1;
     tn=ln2->parent;
-    if (tn) {
+    if (tn && ln2->data) {
       tn=GWEN_XMLNode_FindFirstTag(tn, ln2->data, 0, 0);
 
       while (tn) {
@@ -1181,7 +1181,8 @@ int GWEN_XMLNode_GetXPath(const GWEN_XMLNODE *n1,
     snprintf(idxbuf, sizeof(idxbuf), "[%d]", idx);
     idxbuf[sizeof(idxbuf)-1]=0;
     GWEN_Buffer_InsertString(lbuf, idxbuf);
-    GWEN_Buffer_InsertString(lbuf, GWEN_XMLNode_GetData(ln2));
+    if (GWEN_XMLNode_GetData(ln2))
+      GWEN_Buffer_InsertString(lbuf, GWEN_XMLNode_GetData(ln2));
     GWEN_Buffer_InsertByte(lbuf, '/');
     ln2=ln2->parent;
   }

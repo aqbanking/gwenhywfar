@@ -138,10 +138,13 @@ void GWEN_MemCacheEntry_BeginUse(GWEN_MEMCACHE_ENTRY *me)
 
 void GWEN_MemCacheEntry_EndUse(GWEN_MEMCACHE_ENTRY *me)
 {
+  GWEN_MEMCACHE *mc;
   int rv;
 
   assert(me);
-  rv=GWEN_MemCache_Lock(me->memCache);
+  mc=me->memCache;
+  assert(mc);
+  rv=GWEN_MemCache_Lock(mc);
   if (rv) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     assert(0);
@@ -158,10 +161,11 @@ void GWEN_MemCacheEntry_EndUse(GWEN_MEMCACHE_ENTRY *me)
   }
   else {
     DBG_ERROR(GWEN_LOGDOMAIN, "Use counter < 1, aborting");
-    GWEN_MemCache_Unlock(me->memCache);
+    GWEN_MemCache_Unlock(mc);
     assert(me->useCounter>0);
+    return;
   }
-  GWEN_MemCache_Unlock(me->memCache);
+  GWEN_MemCache_Unlock(mc);
 }
 
 
@@ -189,6 +193,7 @@ GWEN_MEMCACHE *GWEN_MemCache_new(size_t maxCacheMemory,
 void GWEN_MemCache_free(GWEN_MEMCACHE *mc)
 {
   if (mc) {
+    GWEN_MemCache_Purge(mc);
     GWEN_MemCacheEntry_IdMap_free(mc->idMap);
     GWEN_Mutex_free(mc->mutex);
     GWEN_FREE_OBJECT(mc);
@@ -319,11 +324,16 @@ GWEN_MEMCACHE_ENTRY *GWEN_MemCache_CreateEntry(GWEN_MEMCACHE *mc,
   }
 
   /* check for limits: memory in use */
-  if ((mc->currentCacheMemory+dataLen)>=mc->maxCacheMemory) {
+  if (dataLen>mc->maxCacheMemory) {
+    DBG_WARN(GWEN_LOGDOMAIN, "Entry exceeds maximum cache memory");
+    GWEN_MemCache_Unlock(mc);
+    return NULL;
+  }
+  if (mc->currentCacheMemory>mc->maxCacheMemory-dataLen) {
     size_t diff;
     int rv;
 
-    diff=(mc->currentCacheMemory+dataLen)-mc->maxCacheMemory;
+    diff=dataLen-(mc->maxCacheMemory-mc->currentCacheMemory);
     /* release unused entries */
     rv=GWEN_MemCache__MakeRoom(mc, diff);
     if (rv) {

@@ -133,6 +133,16 @@ GWEN_DIALOG *GWEN_DlgInput_new(uint32_t flags,
 
 
 
+static void _dlgInputWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
+
+
+
 void GWENHYWFAR_CB GWEN_DlgInput_FreeData(GWEN_UNUSED void *bp, void *p)
 {
   GWEN_DLGINPUT *xdlg;
@@ -140,7 +150,7 @@ void GWENHYWFAR_CB GWEN_DlgInput_FreeData(GWEN_UNUSED void *bp, void *p)
   xdlg=(GWEN_DLGINPUT *) p;
 
   if (xdlg->response) {
-    memset(xdlg->response, 0, strlen(xdlg->response));
+    _dlgInputWipeMem(xdlg->response, strlen(xdlg->response));
     free(xdlg->response);
     xdlg->response=NULL;
   }
@@ -168,7 +178,7 @@ int GWEN_DlgInput_CheckInput(GWEN_DIALOG *dlg)
     s2=GWEN_Dialog_GetCharProperty(dlg, "input2", GWEN_DialogProperty_Value, 0, NULL);
 
     /* check for equality */
-    if (!s1 || !s2 || strcasecmp(s1, s2)!=0)
+    if (!s1 || !s2 || strcmp(s1, s2)!=0)
       return -1;
   }
 

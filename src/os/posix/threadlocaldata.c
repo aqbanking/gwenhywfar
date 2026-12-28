@@ -47,9 +47,9 @@ GWEN_THREADLOCAL_DATA *GWEN_ThreadLocalData_new()
 
   GWEN_NEW_OBJECT(GWEN_THREADLOCAL_DATA, threadLocalData);
   rv=pthread_key_create(&(threadLocalData->key), NULL);
-  if (rv<0) {
+  if (rv!=0) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Error on pthread_key_create: %d (%s)", rv, strerror(rv));
-    GWEN_ThreadLocalData_free(threadLocalData);
+    GWEN_FREE_OBJECT(threadLocalData);
     return NULL;
   }
 
@@ -72,7 +72,7 @@ int GWEN_ThreadLocalData_SetData(GWEN_THREADLOCAL_DATA *threadLocalData, void *p
   int rv;
 
   rv=pthread_setspecific(threadLocalData->key, pointer);
-  if (rv<0) {
+  if (rv!=0) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Error on pthread_setspecific: %d (%s)", rv, strerror(rv));
     return GWEN_ERROR_GENERIC;
   }

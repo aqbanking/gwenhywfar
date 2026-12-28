@@ -27,6 +27,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <string.h>
+#include <limits.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -163,26 +164,30 @@ int GWEN_Crypt_TokenFile__CloseFile(GWEN_CRYPT_TOKEN *ct, uint32_t gid)
     DBG_ERROR(GWEN_LOGDOMAIN, "close(%s): %s",
               GWEN_Crypt_Token_GetTokenName(ct), strerror(errno));
     lct->fd=-1;
-    GWEN_FSLock_Unlock(lct->lock);
+    if (lct->lock) {
+      GWEN_FSLock_Unlock(lct->lock);
+      GWEN_FSLock_free(lct->lock);
+      lct->lock=0;
+      DBG_INFO(GWEN_LOGDOMAIN,
+               "Keyfile [%s] unlocked.",
+               GWEN_Crypt_Token_GetTokenName(ct));
+    }
+    return GWEN_ERROR_IO;
+  }
+  lct->fd=-1;
+
+  if (lct->lock) {
+    lres=GWEN_FSLock_Unlock(lct->lock);
+    if (lres!=GWEN_FSLock_ResultOk) {
+      DBG_WARN(GWEN_LOGDOMAIN, "Error removing lock from \"%s\": %d",
+               GWEN_Crypt_Token_GetTokenName(ct), lres);
+    }
     GWEN_FSLock_free(lct->lock);
     lct->lock=0;
     DBG_INFO(GWEN_LOGDOMAIN,
              "Keyfile [%s] unlocked.",
              GWEN_Crypt_Token_GetTokenName(ct));
-    return GWEN_ERROR_IO;
   }
-  lct->fd=-1;
-
-  lres=GWEN_FSLock_Unlock(lct->lock);
-  if (lres!=GWEN_FSLock_ResultOk) {
-    DBG_WARN(GWEN_LOGDOMAIN, "Error removing lock from \"%s\": %d",
-             GWEN_Crypt_Token_GetTokenName(ct), lres);
-  }
-  GWEN_FSLock_free(lct->lock);
-  lct->lock=0;
-  DBG_INFO(GWEN_LOGDOMAIN,
-           "Keyfile [%s] unlocked.",
-           GWEN_Crypt_Token_GetTokenName(ct));
 
   /* get times */
   if (stat(GWEN_Crypt_Token_GetTokenName(ct), &st)) {
@@ -942,11 +947,28 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__SetKeyInfo(GWEN_CRYPT_TOKEN *ct,
   /* replace key if modulus and exponent are given */
   if ((flags & GWEN_CRYPT_TOKEN_KEYFLAGS_HASMODULUS) &&
       (flags & GWEN_CRYPT_TOKEN_KEYFLAGS_HASEXPONENT) &&
-      id!=1 && /* don't change local keys */
-      id!=2 &&
-      id!=5 &&
-      id!=7) {
+      (id & 0xffff)!=1 && /* don't change local keys */
+      (id & 0xffff)!=2 &&
+      (id & 0xffff)!=5 &&
+      (id & 0xffff)!=7) {
     GWEN_CRYPT_KEY *nkey;
+    uint32_t lowId=id & 0xffff;
+
+    if (lowId!=3 && lowId!=4 && lowId!=6) {
+      DBG_ERROR(GWEN_LOGDOMAIN,
+                "Can't set modulus and exponent for private/unknown key (%u)", (unsigned int)lowId);
+      return GWEN_ERROR_INVALID;
+    }
+
+    nkey=GWEN_Crypt_KeyRsa_fromModExp(GWEN_Crypt_Token_KeyInfo_GetKeySize(ski),
+                                      GWEN_Crypt_Token_KeyInfo_GetModulusData(ski),
+                                      GWEN_Crypt_Token_KeyInfo_GetModulusLen(ski),
+                                      GWEN_Crypt_Token_KeyInfo_GetExponentData(ski),
+                                      GWEN_Crypt_Token_KeyInfo_GetExponentLen(ski));
+    if (nkey==NULL) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid RSA public key parameters");
+      return GWEN_ERROR_BAD_DATA;
+    }
 
     GWEN_Crypt_Token_KeyInfo_SetKeySize(ki, GWEN_Crypt_Token_KeyInfo_GetKeySize(ski));
     GWEN_Crypt_Token_KeyInfo_SetModulus(ki,
@@ -957,12 +979,6 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__SetKeyInfo(GWEN_CRYPT_TOKEN *ct,
                                          GWEN_Crypt_Token_KeyInfo_GetExponentData(ski),
                                          GWEN_Crypt_Token_KeyInfo_GetExponentLen(ski));
     nflags|=GWEN_CRYPT_TOKEN_KEYFLAGS_HASEXPONENT;
-    nkey=GWEN_Crypt_KeyRsa_fromModExp(GWEN_Crypt_Token_KeyInfo_GetKeySize(ski),
-                                      GWEN_Crypt_Token_KeyInfo_GetModulusData(ski),
-                                      GWEN_Crypt_Token_KeyInfo_GetModulusLen(ski),
-                                      GWEN_Crypt_Token_KeyInfo_GetExponentData(ski),
-                                      GWEN_Crypt_Token_KeyInfo_GetExponentLen(ski));
-    assert(nkey);
 
     if (nflags & GWEN_CRYPT_TOKEN_KEYFLAGS_HASKEYNUMBER)
       GWEN_Crypt_Key_SetKeyNumber(nkey, GWEN_Crypt_Token_KeyInfo_GetKeyNumber(ki));
@@ -970,7 +986,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__SetKeyInfo(GWEN_CRYPT_TOKEN *ct,
       GWEN_Crypt_Key_SetKeyVersion(nkey, GWEN_Crypt_Token_KeyInfo_GetKeyVersion(ki));
 
     /* replace public key */
-    switch (id & 0xffff) {
+    switch (lowId) {
     case 3: /* remote sign key */
       GWEN_CTF_Context_SetRemoteSignKey(ctx, nkey);
       break;
@@ -981,8 +997,6 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__SetKeyInfo(GWEN_CRYPT_TOKEN *ct,
       GWEN_CTF_Context_SetRemoteAuthKey(ctx, nkey);
       break;
     default:
-      DBG_ERROR(GWEN_LOGDOMAIN,
-                "Can't set modulus and exponent for private key");
       GWEN_Crypt_Key_free(nkey);
       return GWEN_ERROR_INVALID;
     }
@@ -1062,11 +1076,15 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__ActivateKey(GWEN_CRYPT_TOKEN *ct, uint32
     return GWEN_ERROR_NOT_FOUND;
   }
   key=GWEN_Crypt_KeyRsa_dup(key);
+  if (key==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Could not duplicate temporary local sign key.");
+    return GWEN_ERROR_GENERIC;
+  }
 
   /* set key */
   if (keyNum==1)
     cki=GWEN_CTF_Context_GetLocalSignKeyInfo(ctx);
-  else if (keyNum==6)
+  else if (keyNum==5)
     cki=GWEN_CTF_Context_GetLocalAuthKeyInfo(ctx);
   else {
     GWEN_Gui_ProgressLog2(gid, GWEN_LoggerLevel_Error,
@@ -1127,7 +1145,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__ActivateKey(GWEN_CRYPT_TOKEN *ct, uint32
     GWEN_Crypt_Token_KeyInfo_SetSignCounter(ki, 1);
     GWEN_CTF_Context_SetLocalSignKeyInfo(ctx, ki);
   }
-  else if (keyNum==6) {
+  else if (keyNum==5) {
     if (GWEN_Crypt_Token_GetModes(ct) & GWEN_CRYPT_TOKEN_MODE_DIRECT_SIGN) {
       DBG_DEBUG(GWEN_LOGDOMAIN, "Adding mode \"direct sign\" to key");
       GWEN_Crypt_KeyRsa_AddFlags(key, GWEN_CRYPT_KEYRSA_FLAGS_DIRECTSIGN);
@@ -1438,6 +1456,8 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Sign(GWEN_CRYPT_TOKEN *ct,
 
   /* copy to a buffer for padding */
   srcBuf=GWEN_Buffer_new(0, inLen, 0, 0);
+  if (srcBuf==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
 
   if (aid==GWEN_Crypt_PaddAlgoId_Pkcs1_Pss_Sha256) {
     const GWEN_CRYPT_TOKEN_KEYINFO *ki;
@@ -1459,6 +1479,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Sign(GWEN_CRYPT_TOKEN *ct,
 
     if (ki==NULL) {
       DBG_ERROR(GWEN_LOGDOMAIN, "No information for key %d", keyNum);
+      GWEN_Buffer_OverwriteContent(srcBuf, 0);
       GWEN_Buffer_free(srcBuf);
       return GWEN_ERROR_GENERIC;
     }
@@ -1466,7 +1487,13 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Sign(GWEN_CRYPT_TOKEN *ct,
     /* calculate real number of bits */
     modPtr=GWEN_Crypt_Token_KeyInfo_GetModulusData(ki);
     modLen=GWEN_Crypt_Token_KeyInfo_GetModulusLen(ki);
-    nbits=modLen*8;
+    if (modPtr==NULL || modLen==0 || modLen>((uint32_t)INT_MAX/8U)) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or empty modulus");
+      GWEN_Buffer_OverwriteContent(srcBuf, 0);
+      GWEN_Buffer_free(srcBuf);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    nbits=(int)(modLen*8U);
     while (modLen && *modPtr==0) {
       nbits-=8;
       modLen--;
@@ -1485,14 +1512,20 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Sign(GWEN_CRYPT_TOKEN *ct,
       }
     }
 
-    if (nbits==0) {
+    if (nbits<=0) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Empty modulus");
+      GWEN_Buffer_OverwriteContent(srcBuf, 0);
       GWEN_Buffer_free(srcBuf);
       return GWEN_ERROR_GENERIC;
     }
 
     md=GWEN_MDigest_Sha256_new();
-    GWEN_Buffer_AllocRoom(srcBuf, modLen);
+    if (GWEN_Buffer_AllocRoom(srcBuf, modLen)<0) {
+      GWEN_MDigest_free(md);
+      GWEN_Buffer_OverwriteContent(srcBuf, 0);
+      GWEN_Buffer_free(srcBuf);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
 
     rv=GWEN_Padd_AddPkcs1Pss((uint8_t *) GWEN_Buffer_GetStart(srcBuf),
                              GWEN_Buffer_GetMaxUnsegmentedWrite(srcBuf),
@@ -1503,6 +1536,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Sign(GWEN_CRYPT_TOKEN *ct,
     GWEN_MDigest_free(md);
     if (rv<0) {
       DBG_ERROR(GWEN_LOGDOMAIN, "here (%d)", rv);
+      GWEN_Buffer_OverwriteContent(srcBuf, 0);
       GWEN_Buffer_free(srcBuf);
       return rv;
     }
@@ -1517,6 +1551,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Sign(GWEN_CRYPT_TOKEN *ct,
     rv=GWEN_Padd_ApplyPaddAlgo(a, srcBuf);
     if (rv) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      GWEN_Buffer_OverwriteContent(srcBuf, 0);
       GWEN_Buffer_free(srcBuf);
       return rv;
     }
@@ -1528,6 +1563,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Sign(GWEN_CRYPT_TOKEN *ct,
                          GWEN_Buffer_GetUsedBytes(srcBuf),
                          pSignatureData,
                          pSignatureLen);
+  GWEN_Buffer_OverwriteContent(srcBuf, 0);
   GWEN_Buffer_free(srcBuf);
   if (rv) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
@@ -1643,7 +1679,13 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Verify(GWEN_CRYPT_TOKEN *ct,
 
     /* these algos add random numbers, we must use encrypt fn here and
      * compare the decrypted and unpadded data with the source data */
-    tbuf=GWEN_Buffer_new(0, signatureLen+16, 0, 0);
+    if (signatureLen>((uint32_t)-1)-16U) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Signature too large");
+      return GWEN_ERROR_INVALID;
+    }
+    tbuf=GWEN_Buffer_new(0, signatureLen+16U, 0, 0);
+    if (tbuf==NULL)
+      return GWEN_ERROR_MEMORY_FULL;
     l=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf);
     rv=GWEN_Crypt_Key_Encipher(k,
                                pSignatureData, signatureLen,
@@ -1664,7 +1706,9 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Verify(GWEN_CRYPT_TOKEN *ct,
       uint32_t modLen;
       GWEN_MDIGEST *md;
 
-      if (keyNum==3)
+      if (keyNum==1)
+        ki=GWEN_CTF_Context_GetLocalSignKeyInfo(ctx);
+      else if (keyNum==3)
         ki=GWEN_CTF_Context_GetRemoteSignKeyInfo(ctx);
       else
         ki=GWEN_CTF_Context_GetRemoteAuthKeyInfo(ctx);
@@ -1677,7 +1721,12 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Verify(GWEN_CRYPT_TOKEN *ct,
       /* calculate real number of bits */
       modPtr=GWEN_Crypt_Token_KeyInfo_GetModulusData(ki);
       modLen=GWEN_Crypt_Token_KeyInfo_GetModulusLen(ki);
-      nbits=modLen*8;
+      if (modPtr==NULL || modLen==0 || modLen>((uint32_t)INT_MAX/8U)) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Invalid or empty modulus");
+        GWEN_Buffer_free(tbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
+      nbits=(int)(modLen*8U);
       while (modLen && *modPtr==0) {
         nbits-=8;
         modLen--;
@@ -1696,7 +1745,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Verify(GWEN_CRYPT_TOKEN *ct,
         }
       }
 
-      if (nbits==0) {
+      if (nbits<=0) {
         DBG_ERROR(GWEN_LOGDOMAIN, "Empty modulus");
         GWEN_Buffer_free(tbuf);
         return GWEN_ERROR_GENERIC;
@@ -1865,6 +1914,8 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Encipher(GWEN_CRYPT_TOKEN *ct,
 
   /* copy to a buffer for padding */
   srcBuf=GWEN_Buffer_new(0, inLen, 0, 0);
+  if (srcBuf==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
   GWEN_Buffer_AppendBytes(srcBuf, (const char *)pInData, inLen);
   GWEN_Buffer_Rewind(srcBuf);
 
@@ -1872,6 +1923,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Encipher(GWEN_CRYPT_TOKEN *ct,
   rv=GWEN_Padd_ApplyPaddAlgo(a, srcBuf);
   if (rv) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_OverwriteContent(srcBuf, 0);
     GWEN_Buffer_free(srcBuf);
     return rv;
   }
@@ -1882,6 +1934,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Encipher(GWEN_CRYPT_TOKEN *ct,
                              GWEN_Buffer_GetUsedBytes(srcBuf),
                              pOutData,
                              pOutLen);
+  GWEN_Buffer_OverwriteContent(srcBuf, 0);
   GWEN_Buffer_free(srcBuf);
   if (rv) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
@@ -1954,13 +2007,20 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Decipher(GWEN_CRYPT_TOKEN *ct,
   }
 
   /* decipher with key */
-  tbuf=GWEN_Buffer_new(0, inLen+16, 0, 1);
+  if (pOutLen==NULL || inLen>((uint32_t)-1)-16U) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid input length or output length pointer");
+    return GWEN_ERROR_INVALID;
+  }
+  tbuf=GWEN_Buffer_new(0, inLen+16U, 0, 1);
+  if (tbuf==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
   l=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf);
   rv=GWEN_Crypt_Key_Decipher(k,
                              pInData, inLen,
                              (uint8_t *)GWEN_Buffer_GetStart(tbuf), &l);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_OverwriteContent(tbuf, 0);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
@@ -1971,6 +2031,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Decipher(GWEN_CRYPT_TOKEN *ct,
   rv=GWEN_Padd_UnapplyPaddAlgo(a, tbuf);
   if (rv) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_OverwriteContent(tbuf, 0);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
@@ -1979,11 +2040,13 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__Decipher(GWEN_CRYPT_TOKEN *ct,
   l=GWEN_Buffer_GetUsedBytes(tbuf);
   if (l>*pOutLen) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_OverwriteContent(tbuf, 0);
     GWEN_Buffer_free(tbuf);
     return GWEN_ERROR_BUFFER_OVERFLOW;
   }
   memmove(pOutData, GWEN_Buffer_GetStart(tbuf), l);
   *pOutLen=l;
+  GWEN_Buffer_OverwriteContent(tbuf, 0);
   GWEN_Buffer_free(tbuf);
 
   return 0;
@@ -2047,6 +2110,11 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__GenerateKey(GWEN_CRYPT_TOKEN *ct,
     i--;
   }
 
+  if (ctx==NULL) {
+    DBG_INFO(GWEN_LOGDOMAIN, "No context by id [%x] known", (keyId>>16) & 0xffff);
+    return GWEN_ERROR_NOT_FOUND;
+  }
+
   /* generate key pair */
   DBG_INFO(GWEN_LOGDOMAIN, "Creating key pair using %d bytes", GWEN_Crypt_CryptAlgo_GetChunkSize(a));
   rv=GWEN_Crypt_KeyRsa_GeneratePair(GWEN_Crypt_CryptAlgo_GetChunkSize(a),
@@ -2079,6 +2147,8 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__GenerateKey(GWEN_CRYPT_TOKEN *ct,
   if (cki==NULL) {
     GWEN_Gui_ProgressLog(gid, GWEN_LoggerLevel_Error,
                          I18N("No key info found"));
+    GWEN_Crypt_Key_free(pubKey);
+    GWEN_Crypt_Key_free(secKey);
     return GWEN_ERROR_NO_DATA;
   }
 
@@ -2093,6 +2163,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__GenerateKey(GWEN_CRYPT_TOKEN *ct,
     DBG_INFO(GWEN_LOGDOMAIN, "No modulus for key");
     GWEN_Crypt_Token_KeyInfo_free(ki);
     GWEN_Crypt_Key_free(pubKey);
+    GWEN_Crypt_Key_free(secKey);
     return rv;
   }
   GWEN_Crypt_Token_KeyInfo_SetModulus(ki, kbuf, klen);
@@ -2104,6 +2175,7 @@ int GWENHYWFAR_CB GWEN_Crypt_TokenFile__GenerateKey(GWEN_CRYPT_TOKEN *ct,
     DBG_INFO(GWEN_LOGDOMAIN, "No exponent for key");
     GWEN_Crypt_Token_KeyInfo_free(ki);
     GWEN_Crypt_Key_free(pubKey);
+    GWEN_Crypt_Key_free(secKey);
     return rv;
   }
   GWEN_Crypt_Token_KeyInfo_SetExponent(ki, kbuf, klen);
@@ -2206,6 +2278,15 @@ GWEN_Crypt_TokenFile_freeData(GWEN_UNUSED void *bp, void *p)
   GWEN_CRYPT_TOKEN_FILE *lct;
 
   lct=(GWEN_CRYPT_TOKEN_FILE *) p;
+  if (lct->fd!=-1) {
+    close(lct->fd);
+    lct->fd=-1;
+  }
+  if (lct->lock) {
+    GWEN_FSLock_Unlock(lct->lock);
+    GWEN_FSLock_free(lct->lock);
+    lct->lock=0;
+  }
   GWEN_Crypt_Token_Context_List_free(lct->contextList);
 
   GWEN_FREE_OBJECT(lct);
@@ -2223,6 +2304,7 @@ GWEN_CRYPT_TOKEN *GWEN_Crypt_TokenFile_new(const char *typeName,
   assert(ct);
 
   GWEN_NEW_OBJECT(GWEN_CRYPT_TOKEN_FILE, lct);
+  lct->fd=-1;
   lct->contextList=GWEN_Crypt_Token_Context_List_new();
   GWEN_INHERIT_SETDATA(GWEN_CRYPT_TOKEN, GWEN_CRYPT_TOKEN_FILE, ct, lct,
                        GWEN_Crypt_TokenFile_freeData);

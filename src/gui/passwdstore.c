@@ -42,6 +42,17 @@
 #include <errno.h>
 
 
+static void _passwdStoreWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len--)
+    *p++=0;
+}
+
+
 
 GWEN_PASSWD_STORE *GWEN_PasswordStore_new(const char *fname)
 {
@@ -95,24 +106,34 @@ static int readFile(const char *fname, GWEN_BUFFER *dbuf)
   if (f) {
     while (!feof(f)) {
       uint32_t l;
-      ssize_t s;
+      size_t s;
       char *p;
+      int rv;
 
-      GWEN_Buffer_AllocRoom(dbuf, 1024);
+      rv=GWEN_Buffer_AllocRoom(dbuf, 1024);
+      if (rv<0) {
+        fclose(f);
+        return rv;
+      }
       l=GWEN_Buffer_GetMaxUnsegmentedWrite(dbuf);
+      if (l==0) {
+        fclose(f);
+        return GWEN_ERROR_BUFFER_OVERFLOW;
+      }
       p=GWEN_Buffer_GetPosPointer(dbuf);
       s=fread(p, 1, l, f);
-      if (s==0)
+      if (s==0) {
+        if (ferror(f)) {
+          DBG_ERROR(GWEN_LOGDOMAIN,
+                    "fread(%s): %s",
+                    fname, strerror(errno));
+          fclose(f);
+          return GWEN_ERROR_IO;
+        }
         break;
-      if (s==(ssize_t)-1) {
-        DBG_ERROR(GWEN_LOGDOMAIN,
-                  "fread(%s): %s",
-                  fname, strerror(errno));
-        fclose(f);
-        return GWEN_ERROR_IO;
       }
 
-      GWEN_Buffer_IncrementPos(dbuf, s);
+      GWEN_Buffer_IncrementPos(dbuf, (uint32_t)s);
       GWEN_Buffer_AdjustUsedBytes(dbuf);
     }
 
@@ -316,9 +337,15 @@ static int GWEN_PasswordStore_ReadDecryptFile(GWEN_PASSWD_STORE *sto, GWEN_BUFFE
                                 GWEN_PASSWDSTORE_CRYPT_ITERATIONS);
     GWEN_Buffer_free(tbuf);
     if (rv<0) {
+      uint32_t used=GWEN_Buffer_GetUsedBytes(secbuf);
+
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-      /* error, reset password */
-      memset(sto->pw, 0, sizeof(sto->pw));
+      /* error, wipe partial plaintext and reset password */
+      if (used>pos1)
+        _passwdStoreWipeMem(GWEN_Buffer_GetStart(secbuf)+pos1, used-pos1);
+      GWEN_Buffer_Crop(secbuf, 0, pos1);
+      GWEN_Buffer_SetPos(secbuf, pos1);
+      _passwdStoreWipeMem(sto->pw, sizeof(sto->pw));
     }
     else {
       /* check and remove hash */
@@ -334,7 +361,13 @@ static int GWEN_PasswordStore_ReadDecryptFile(GWEN_PASSWD_STORE *sto, GWEN_BUFFE
 
         rv=GWEN_PasswordStore_CheckDigest(p1, len-20, p2);
         if (rv<0) {
+          uint32_t used=GWEN_Buffer_GetUsedBytes(secbuf);
+
           DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+          _passwdStoreWipeMem(sto->pw, sizeof(sto->pw));
+          if (used>pos1)
+            _passwdStoreWipeMem(GWEN_Buffer_GetStart(secbuf)+pos1, used-pos1);
+          GWEN_Buffer_Crop(secbuf, 0, pos1);
           GWEN_Buffer_free(sbuf);
           return rv;
         }
@@ -344,11 +377,16 @@ static int GWEN_PasswordStore_ReadDecryptFile(GWEN_PASSWD_STORE *sto, GWEN_BUFFE
         }
       }
       else {
+        uint32_t used=GWEN_Buffer_GetUsedBytes(secbuf);
+
         DBG_ERROR(GWEN_LOGDOMAIN, "Bad data size (smaller than 20 bytes)");
         /* reset buffer */
+        _passwdStoreWipeMem(sto->pw, sizeof(sto->pw));
+        if (used>pos1)
+          _passwdStoreWipeMem(GWEN_Buffer_GetStart(secbuf)+pos1, used-pos1);
         GWEN_Buffer_Crop(secbuf, 0, pos1);
         GWEN_Buffer_free(sbuf);
-        return rv;
+        return GWEN_ERROR_BAD_DATA;
       }
     }
   } /* for */
@@ -592,6 +630,9 @@ static int GWEN_PasswordStore__GetPassword(GWEN_PASSWD_STORE *sto, const char *t
   GWEN_BUFFER *buf;
   const char *s;
 
+  if (sto==NULL || token==NULL || buffer==NULL || maxLen<=0 || minLen<0)
+    return GWEN_ERROR_INVALID;
+
   buf=GWEN_Buffer_new(0, 256, 0, 1);
   GWEN_Text_EscapeToBufferTolerant(token, buf);
 
@@ -599,17 +640,17 @@ static int GWEN_PasswordStore__GetPassword(GWEN_PASSWD_STORE *sto, const char *t
                          GWEN_Buffer_GetStart(buf),
                          0, NULL);
   if (s) {
-    int i;
+    size_t slen;
 
-    i=strlen(s);
-    if (i>=minLen && i < maxLen) {
-      memmove(buffer, s, i+1);
+    slen=strlen(s);
+    if (slen>=(size_t)minLen && slen<(size_t)maxLen) {
+      memmove(buffer, s, slen+1);
       GWEN_Buffer_free(buf);
       return 0;
     }
     else {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Stored password [%s] is not within size limits (%d), rejecting.",
-                GWEN_Buffer_GetStart(buf), i);
+      DBG_ERROR(GWEN_LOGDOMAIN, "Stored password [%s] is not within size limits (%lu), rejecting.",
+                GWEN_Buffer_GetStart(buf), (unsigned long)slen);
     }
   }
 

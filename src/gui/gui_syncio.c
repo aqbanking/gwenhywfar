@@ -69,8 +69,12 @@ GWEN_SYNCIO *GWEN_Gui_ExtendSyncIo(const char *url,
 
   if (!(sProtocol && *sProtocol))
     sProtocol="http";
-  if (port<1)
-    port=80;
+  if (port<1) {
+    if (strcasecmp(sProtocol, "https")==0)
+      port=443;
+    else
+      port=80;
+  }
 
   if (strcasecmp(sProtocol, "http")==0 ||
       strcasecmp(sProtocol, "https")==0) {

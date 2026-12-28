@@ -144,18 +144,30 @@ void GWEN_SimplePtrList_free(GWEN_SIMPLEPTRLIST *pl)
 
 void GWEN_SimplePtrList_Clear(GWEN_SIMPLEPTRLIST *pl)
 {
-  uint64_t i;
-  void **ptr;
-
   assert(pl);
   assert(pl->refCount);
 
-  if (pl->flags & GWEN_SIMPLEPTRLIST_FLAGS_DETACHFROMOBJECTS)
-    _detachFromAllObjects(pl);
+  if (pl->entryList->refCounter>1) {
+    INTERNAL_PTRLIST *newList;
 
-  ptr=pl->entryList->entries;
-  for (i=0; i<pl->usedEntries; i++)
-    *(ptr++)=NULL;
+    newList=_mallocPtrList(pl->maxEntries);
+    _freePtrList(pl->entryList);
+    pl->entryList=newList;
+    pl->flags&=~GWEN_SIMPLEPTRLIST_FLAGS_COPYONWRITE;
+    pl->usedEntries=0;
+  }
+  else {
+    uint64_t i;
+    void **ptr;
+
+    if (pl->flags & GWEN_SIMPLEPTRLIST_FLAGS_DETACHFROMOBJECTS)
+      _detachFromAllObjects(pl);
+
+    ptr=pl->entryList->entries;
+    for (i=0; i<pl->usedEntries; i++)
+      *(ptr++)=NULL;
+    pl->usedEntries=0;
+  }
 }
 
 

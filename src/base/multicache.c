@@ -307,13 +307,19 @@ void *GWEN_MultiCache_Type_GetDataWithParams5(const GWEN_MULTICACHE_TYPE *ct, ui
 void GWEN_MultiCache_Type_SetData(GWEN_MULTICACHE_TYPE *ct, uint32_t id, void *ptr, uint32_t size)
 {
   GWEN_MULTICACHE_ENTRY *e;
+  int rv;
 
   assert(ct);
   assert(ct->_refCount);
 
   GWEN_MultiCache_Type_PurgeData(ct, id);
   e=GWEN_MultiCache_Entry_new(ct, id, ptr, size);
-  GWEN_MultiCache_AddEntry(ct->multiCache, e);
+  rv=GWEN_MultiCache_AddEntry(ct->multiCache, e);
+  if (rv<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_MultiCache_Entry_free(e);
+    return;
+  }
   GWEN_MultiCache_Entry_IdMap_Insert(ct->entryMap, id, (void *) e);
 }
 
@@ -323,6 +329,7 @@ void GWEN_MultiCache_Type_SetDataWithParams(GWEN_MULTICACHE_TYPE *ct, uint32_t i
                                             uint32_t param1, uint32_t param2, uint32_t param3, uint32_t param4)
 {
   GWEN_MULTICACHE_ENTRY *e;
+  int rv;
 
   assert(ct);
   assert(ct->_refCount);
@@ -330,7 +337,12 @@ void GWEN_MultiCache_Type_SetDataWithParams(GWEN_MULTICACHE_TYPE *ct, uint32_t i
   GWEN_MultiCache_Type_PurgeData(ct, id);
 
   e=GWEN_MultiCache_Entry_new(ct, id, ptr, size);
-  GWEN_MultiCache_AddEntry(ct->multiCache, e);
+  rv=GWEN_MultiCache_AddEntry(ct->multiCache, e);
+  if (rv<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_MultiCache_Entry_free(e);
+    return;
+  }
   GWEN_MultiCache_Entry_SetParam1(e, param1);
   GWEN_MultiCache_Entry_SetParam2(e, param2);
   GWEN_MultiCache_Entry_SetParam3(e, param3);
@@ -345,6 +357,7 @@ void GWEN_MultiCache_Type_SetDataWithParams5(GWEN_MULTICACHE_TYPE *ct, uint32_t 
                                              double param5)
 {
   GWEN_MULTICACHE_ENTRY *e;
+  int rv;
 
   assert(ct);
   assert(ct->_refCount);
@@ -352,7 +365,12 @@ void GWEN_MultiCache_Type_SetDataWithParams5(GWEN_MULTICACHE_TYPE *ct, uint32_t 
   GWEN_MultiCache_Type_PurgeData(ct, id);
 
   e=GWEN_MultiCache_Entry_new(ct, id, ptr, size);
-  GWEN_MultiCache_AddEntry(ct->multiCache, e);
+  rv=GWEN_MultiCache_AddEntry(ct->multiCache, e);
+  if (rv<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_MultiCache_Entry_free(e);
+    return;
+  }
   GWEN_MultiCache_Entry_SetParam1(e, param1);
   GWEN_MultiCache_Entry_SetParam2(e, param2);
   GWEN_MultiCache_Entry_SetParam3(e, param3);
@@ -552,7 +570,7 @@ void GWEN_MultiCache_free(GWEN_MULTICACHE *mc)
                  (uint64_t) mc->cacheDrops,
                  (uint64_t)((mc->maxSizeUsed)/(1024*1024)),
                  (uint64_t)((mc->maxSize)/(1024*1024)),
-                 (int)((mc->maxSizeUsed)*100.0/mc->maxSize));
+                 (mc->maxSize)?(int)((mc->maxSizeUsed)*100.0/mc->maxSize):0);
 
       mc->_refCount=0;
       GWEN_FREE_OBJECT(mc);
@@ -618,11 +636,15 @@ int GWEN_MultiCache_AddEntry(GWEN_MULTICACHE *mc, GWEN_MULTICACHE_ENTRY *e)
   assert(e);
 
   esize=GWEN_MultiCache_Entry_GetDataSize(e);
-  if ((mc->currentSize+esize)>mc->maxSize) {
+  if ((uint64_t)esize>mc->maxSize) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Entry size (%u) exceeds cache size limit", (unsigned int)esize);
+    return GWEN_ERROR_MEMORY_FULL;
+  }
+  if (mc->currentSize>mc->maxSize-(uint64_t)esize) {
     int64_t nsize;
 
     /* make room */
-    nsize=(mc->currentSize+esize)-mc->maxSize;
+    nsize=(int64_t)((uint64_t)esize-(mc->maxSize-mc->currentSize));
     while (nsize>0) {
       GWEN_MULTICACHE_ENTRY *ce;
 

@@ -35,6 +35,7 @@ struct GWEN_SYNCIO_FILE {
   char *path;
   GWEN_SYNCIO_FILE_CREATIONMODE creationMode;
   int fd;
+  int ownsFd;
 };
 
 

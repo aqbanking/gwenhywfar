@@ -80,7 +80,7 @@ uint32_t GWEN_Debug_PrintDec(char *buffer,
     /* fill left up to length-(sizeof number) */
     k=length-i;
     while (k) {
-      if (j<size) {
+      if (buffer && j<size) {
         if (leadingZero)
           buffer[j]='0';
         else
@@ -93,14 +93,18 @@ uint32_t GWEN_Debug_PrintDec(char *buffer,
 
   /* copy number */
   for (k=0; k<i; k++) {
-    if (j<size)
+    if (buffer && j<size)
       buffer[j]=numbuf[k];
     j++;
   } /* while i */
 
   /* append trailing 0 */
-  if (j<size)
-    buffer[j]=0;
+  if (buffer && size>0) {
+    if (j<size)
+      buffer[j]=0;
+    else
+      buffer[size-1]=0;
+  }
   j++;
   /* return length (or possible length) */
   return j;
@@ -151,7 +155,7 @@ uint32_t GWEN_Debug_PrintHex(char *buffer,
     /* fill left up to length-(sizeof number) */
     k=length-i;
     while (k) {
-      if (j<size) {
+      if (buffer && j<size) {
         if (leadingZero)
           buffer[j]='0';
         else
@@ -164,14 +168,18 @@ uint32_t GWEN_Debug_PrintHex(char *buffer,
 
   /* copy number */
   for (k=0; k<i; k++) {
-    if (j<size)
+    if (buffer && j<size)
       buffer[j]=numbuf[k];
     j++;
   } /* while i */
 
   /* append trailing 0 */
-  if (j<size)
-    buffer[j]=0;
+  if (buffer && size>0) {
+    if (j<size)
+      buffer[j]=0;
+    else
+      buffer[size-1]=0;
+  }
   j++;
   /* return length (or possible length) */
   return j;
@@ -193,9 +201,11 @@ uint32_t GWEN_Debug_Snprintf(char *buffer,
   while (*fmt) {
     if (*fmt=='%') {
       fmt++;
+      if (!*fmt)
+        break;
       if (*fmt=='%') {
         /* write character '%' */
-        if (i<size)
+        if (buffer && i<size)
           buffer[i]='%';
         i++;
       }
@@ -219,23 +229,32 @@ uint32_t GWEN_Debug_Snprintf(char *buffer,
           } /* while */
         }
 
+        if (!*fmt)
+          break;
+
         /* read type */
         switch (*fmt) {
         /* decimal integer */
         case 'c':
         case 'd': {
           int p;
+          uint32_t up;
+          uint32_t rem;
 
           p=va_arg(arguments, int);
           if (p<0) {
-            if (i<size)
+            if (buffer && i<size)
               buffer[i]='-';
             i++;
-            p=-p;
+            up=(uint32_t)0-(uint32_t)p;
           }
-          i+=GWEN_Debug_PrintDec(buffer+i,
-                                 size-i,
-                                 p,
+          else {
+            up=(uint32_t)p;
+          }
+          rem=(buffer && i<size)?(size-i):0;
+          i+=GWEN_Debug_PrintDec((rem?buffer+i:NULL),
+                                 rem,
+                                 up,
                                  leadingZero,
                                  length)-1;
           break;
@@ -244,10 +263,12 @@ uint32_t GWEN_Debug_Snprintf(char *buffer,
         /* hexadecimal integer */
         case 'x': {
           unsigned int p;
+          uint32_t rem;
 
           p=va_arg(arguments, unsigned int);
-          i+=GWEN_Debug_PrintHex(buffer+i,
-                                 size-i,
+          rem=(buffer && i<size)?(size-i):0;
+          i+=GWEN_Debug_PrintHex((rem?buffer+i:NULL),
+                                 rem,
                                  p,
                                  leadingZero,
                                  0,
@@ -258,10 +279,12 @@ uint32_t GWEN_Debug_Snprintf(char *buffer,
         /* hexadecimal integer */
         case 'X': {
           unsigned int p;
+          uint32_t rem;
 
           p=va_arg(arguments, unsigned int);
-          i+=GWEN_Debug_PrintHex(buffer+i,
-                                 size-i,
+          rem=(buffer && i<size)?(size-i):0;
+          i+=GWEN_Debug_PrintHex((rem?buffer+i:NULL),
+                                 rem,
                                  p,
                                  leadingZero,
                                  1,
@@ -276,7 +299,7 @@ uint32_t GWEN_Debug_Snprintf(char *buffer,
           if (!p)
             p="(null)";
           while (*p) {
-            if (i<size)
+            if (buffer && i<size)
               buffer[i]=*p;
             i++;
             p++;
@@ -290,7 +313,7 @@ uint32_t GWEN_Debug_Snprintf(char *buffer,
       }
     }
     else {
-      if (i<size)
+      if (buffer && i<size)
         buffer[i]=*fmt;
       i++;
     }
@@ -298,8 +321,12 @@ uint32_t GWEN_Debug_Snprintf(char *buffer,
   } /* while */
 
   /* add trailing 0 */
-  if (i<size)
-    buffer[i]=0;
+  if (buffer && size>0) {
+    if (i<size)
+      buffer[i]=0;
+    else
+      buffer[size-1]=0;
+  }
   i++;
   va_end(arguments);
   return i;

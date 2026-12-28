@@ -32,7 +32,8 @@ int GWEN_Gui_ConvertString(const char *text, size_t len, GWEN_BUFFER *tbuf,
   int rv=0;
   iconv_t ic;
 
-  assert(tbuf);
+  if (tbuf==NULL || fromCs==NULL || toCs==NULL || (len>0 && text==NULL))
+    return GWEN_ERROR_INVALID;
 
   ic=iconv_open(toCs, fromCs);
   if (ic==(iconv_t)-1) {
@@ -98,6 +99,15 @@ int GWEN_Gui_ConvertString(const char *text, size_t len, GWEN_BUFFER *tbuf,
 int GWEN_Gui_ConvertFromUtf8(const GWEN_GUI *gui, const char *text, int len, GWEN_BUFFER *tbuf)
 {
   int rv;
+
+  if (gui==NULL || tbuf==NULL || len<0 || (len>0 && text==NULL))
+    return GWEN_ERROR_INVALID;
+
+  if (gui->charSet==NULL || *(gui->charSet)==0) {
+    if (len==0)
+      return 0;
+    return GWEN_Buffer_AppendBytes(tbuf, text, (uint32_t)len);
+  }
 
   rv=GWEN_Gui_ConvertString(text, len, tbuf, "UTF-8", gui->charSet);
   if (rv<0) {

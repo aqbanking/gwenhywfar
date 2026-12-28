@@ -796,12 +796,15 @@ int GWEN_CryptMgr_Encode(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
   int rv;
 
   tbuf=GWEN_Buffer_new(0, lData, 0, 1);
+  if (tbuf==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
 
   /* create signed object */
   DBG_INFO(GWEN_LOGDOMAIN, "Signing data");
   rv=GWEN_CryptMgr_Sign(cm, pData, lData, tbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_OverwriteContent(tbuf, 0);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
@@ -812,6 +815,7 @@ int GWEN_CryptMgr_Encode(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
                            (const uint8_t *)GWEN_Buffer_GetStart(tbuf),
                            GWEN_Buffer_GetUsedBytes(tbuf),
                            dbuf);
+  GWEN_Buffer_OverwriteContent(tbuf, 0);
   GWEN_Buffer_free(tbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
@@ -829,12 +833,15 @@ int GWEN_CryptMgr_Decode(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
   int rv;
 
   tbuf=GWEN_Buffer_new(0, lData, 0, 1);
+  if (tbuf==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
 
   /* decrypt encrypted object */
   DBG_INFO(GWEN_LOGDOMAIN, "Decrypting data");
   rv=GWEN_CryptMgr_Decrypt(cm, pData, lData, tbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    GWEN_Buffer_OverwriteContent(tbuf, 0);
     GWEN_Buffer_free(tbuf);
     return rv;
   }
@@ -845,6 +852,7 @@ int GWEN_CryptMgr_Decode(GWEN_CRYPTMGR *cm, const uint8_t *pData, uint32_t lData
                           (const uint8_t *)GWEN_Buffer_GetStart(tbuf),
                           GWEN_Buffer_GetUsedBytes(tbuf),
                           dbuf);
+  GWEN_Buffer_OverwriteContent(tbuf, 0);
   GWEN_Buffer_free(tbuf);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);

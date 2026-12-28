@@ -645,6 +645,7 @@ int GWEN_HttpSession_RecvPacket(GWEN_HTTP_SESSION *sess, GWEN_BUFFER *buf)
 {
   int rv;
   uint32_t pos;
+  int contCount=0;
 
   /* read response */
   pos=GWEN_Buffer_GetPos(buf);
@@ -653,7 +654,7 @@ int GWEN_HttpSession_RecvPacket(GWEN_HTTP_SESSION *sess, GWEN_BUFFER *buf)
                          GWEN_LoggerLevel_Debug,
                          I18N("Receiving response..."));
     rv=_recvPacket(sess, buf);
-    if (rv<0 || rv<200 || rv>299) {
+    if (rv<0 || (rv!=100 && (rv<200 || rv>299))) {
       DBG_INFO(GWEN_LOGDOMAIN,
                "Error receiving packet (%d)", rv);
       GWEN_SyncIo_Disconnect(sess->syncIo);
@@ -661,6 +662,11 @@ int GWEN_HttpSession_RecvPacket(GWEN_HTTP_SESSION *sess, GWEN_BUFFER *buf)
     }
     if (rv!=100)
       break;
+    if (++contCount>10) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Too many HTTP 100 Continue responses");
+      GWEN_SyncIo_Disconnect(sess->syncIo);
+      return GWEN_ERROR_BAD_DATA;
+    }
     GWEN_Gui_ProgressLog(0,
                          GWEN_LoggerLevel_Debug,
                          I18N("Received continuation response."));
@@ -691,6 +697,7 @@ int GWEN_HttpSession_RecvCommand(GWEN_HTTP_SESSION *sess,
   int rv;
   GWEN_DB_NODE *db;
   uint32_t pos;
+  int contCount=0;
 
   if (!(sess->flags & GWEN_HTTP_SESSION_FLAGS_PASSIVE)) {  /* client mode */
     DBG_ERROR(GWEN_LOGDOMAIN, "In client mode, cannot receive command.");
@@ -702,13 +709,18 @@ int GWEN_HttpSession_RecvCommand(GWEN_HTTP_SESSION *sess,
   for (;;) {
     GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Debug, I18N("Receiving command..."));
     rv=_recvPacket(sess, buf);
-    if (rv<0 || (rv>0 && rv<200) || rv>299) {
+    if (rv<0 || (rv>0 && rv!=100 && rv<200) || rv>299) {
       DBG_INFO(GWEN_LOGDOMAIN, "Error receiving packet (%d)", rv);
       GWEN_SyncIo_Disconnect(sess->syncIo);
       return rv;
     }
     if (rv!=100)
       break;
+    if (++contCount>10) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Too many HTTP 100 Continue responses");
+      GWEN_SyncIo_Disconnect(sess->syncIo);
+      return GWEN_ERROR_BAD_DATA;
+    }
     GWEN_Gui_ProgressLog(0, GWEN_LoggerLevel_Debug, I18N("Received continuation response."));
     GWEN_Buffer_Crop(buf, 0, pos);
   }
@@ -798,6 +810,7 @@ int _recvPacketToSio(GWEN_HTTP_SESSION *sess, GWEN_SYNCIO *sio)
 int GWEN_HttpSession_RecvPacketToFile(GWEN_HTTP_SESSION *sess, const char *fname)
 {
   int rv;
+  int contCount=0;
 
   /* read response */
   for (;;) {
@@ -822,7 +835,7 @@ int GWEN_HttpSession_RecvPacketToFile(GWEN_HTTP_SESSION *sess, const char *fname
                          GWEN_LoggerLevel_Debug,
                          I18N("Receiving response..."));
     rv=_recvPacketToSio(sess, sio);
-    if (rv<0 || rv<200 || rv>299) {
+    if (rv<0 || (rv!=100 && (rv<200 || rv>299))) {
       DBG_INFO(GWEN_LOGDOMAIN,
                "Error receiving packet (%d)", rv);
       GWEN_SyncIo_Disconnect(sio);
@@ -838,6 +851,7 @@ int GWEN_HttpSession_RecvPacketToFile(GWEN_HTTP_SESSION *sess, const char *fname
       rv2=GWEN_SyncIo_Flush(sio);
       if (rv2<0) {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv2);
+        GWEN_SyncIo_Disconnect(sio);
         GWEN_SyncIo_free(sio);
         return rv2;
       }
@@ -849,6 +863,14 @@ int GWEN_HttpSession_RecvPacketToFile(GWEN_HTTP_SESSION *sess, const char *fname
       }
       GWEN_SyncIo_free(sio);
       break;
+    }
+    if (++contCount>10) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Too many HTTP 100 Continue responses");
+      GWEN_SyncIo_Disconnect(sio);
+      GWEN_SyncIo_free(sio);
+      unlink(fname);
+      GWEN_SyncIo_Disconnect(sess->syncIo);
+      return GWEN_ERROR_BAD_DATA;
     }
     GWEN_Gui_ProgressLog(0,
                          GWEN_LoggerLevel_Debug,

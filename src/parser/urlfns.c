@@ -425,8 +425,17 @@ GWEN_URL *GWEN_Url_fromCommandString(const char *str)
   const char *s;
   const char *p;
 
+  if (str==NULL)
+    return NULL;
+
   url=GWEN_Url_new();
+  if (url==NULL)
+    return NULL;
   dbVars=GWEN_DB_Group_new("vars");
+  if (dbVars==NULL) {
+    GWEN_Url_free(url);
+    return NULL;
+  }
   GWEN_Url_SetVars(url, dbVars);
   GWEN_DB_Group_free(dbVars);
   dbVars=0;
@@ -442,9 +451,12 @@ GWEN_URL *GWEN_Url_fromCommandString(const char *str)
       char *buf;
 
       /* got path */
-      buf=(char *)malloc(p-s+1);
-      assert(buf);
-      memmove(buf, s, p-s+1);
+      buf=(char *)malloc((size_t)(p-s)+1);
+      if (buf==NULL) {
+        GWEN_Url_free(url);
+        return NULL;
+      }
+      memmove(buf, s, (size_t)(p-s));
       buf[p-s]=0;
       GWEN_Url_SetPath(url, buf);
       free(buf);

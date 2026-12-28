@@ -110,6 +110,24 @@ void GWENHYWFAR_CB GWEN_SyncIo_Tls_FreeData(GWEN_UNUSED void *bp, void *p)
   GWEN_SYNCIO_TLS *xio;
 
   xio=(GWEN_SYNCIO_TLS *) p;
+  if (xio->prepared) {
+#ifdef GWEN_TLS_OPENSSL
+    SSL_free(xio->ssl);
+    xio->ssl=0;
+    SSL_CTX_free(xio->ssl_ctx);
+    xio->ssl_ctx=0;
+    xio->bio=0;
+    xio->prepared=0;
+#else
+    gnutls_certificate_free_credentials(xio->credentials);
+    if (xio->dhParams) {
+      gnutls_dh_params_deinit(xio->dhParams);
+      xio->dhParams=NULL;
+    }
+    gnutls_deinit(xio->session);
+    xio->prepared=0;
+#endif
+  }
   free(xio->localCertFile);
   free(xio->localKeyFile);
   free(xio->localTrustFile);
@@ -346,21 +364,27 @@ int GWEN_SyncIo_Tls__readFile(const char *fname, GWEN_BUFFER *buf)
     return GWEN_ERROR_IO;
 
   while (!feof(f)) {
+    size_t nread;
     int rv;
 
-    GWEN_Buffer_AllocRoom(buf, 512);
-    rv=fread(GWEN_Buffer_GetPosPointer(buf), 1, 512, f);
-    if (rv==0)
-      break;
-    else if (rv<0) {
+    rv=GWEN_Buffer_AllocRoom(buf, 512);
+    if (rv<0) {
+      DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+      fclose(f);
+      return rv;
+    }
+    nread=fread(GWEN_Buffer_GetPosPointer(buf), 1, 512, f);
+    if (nread>0) {
+      GWEN_Buffer_IncrementPos(buf, (uint32_t)nread);
+      GWEN_Buffer_AdjustUsedBytes(buf);
+    }
+    if (ferror(f)) {
       DBG_INFO(GWEN_LOGDOMAIN, "fread(%s): %s", fname, strerror(errno));
       fclose(f);
       return GWEN_ERROR_IO;
     }
-    else {
-      GWEN_Buffer_IncrementPos(buf, rv);
-      GWEN_Buffer_AdjustUsedBytes(buf);
-    }
+    if (nread==0)
+      break;
   }
   fclose(f);
   return 0;
@@ -1310,6 +1334,9 @@ int GWEN_SyncIo_Tls_Prepare(GWEN_SYNCIO *sio)
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_TLS, sio);
   assert(xio);
 
+  if (xio->prepared)
+    GWEN_SyncIo_Tls_UndoPrepare(sio);
+
   lflags=GWEN_SyncIo_GetFlags(sio);
   DBG_INFO(GWEN_LOGDOMAIN, "Preparing SSL (%08x)", lflags);
 
@@ -1736,6 +1763,9 @@ int GWEN_SyncIo_Tls_Prepare(GWEN_SYNCIO *sio)
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_TLS, sio);
   assert(xio);
 
+  if (xio->prepared)
+    GWEN_SyncIo_Tls_UndoPrepare(sio);
+
   lflags=GWEN_SyncIo_GetFlags(sio);
   DBG_INFO(GWEN_LOGDOMAIN, "Preparing SSL (%08x)", lflags);
 
@@ -1994,12 +2024,14 @@ int GWEN_SyncIo_Tls_Prepare(GWEN_SYNCIO *sio)
       if (rv<0) {
         GWEN_Buffer_free(dbuf);
         DBG_ERROR(GWEN_LOGDOMAIN, "gnutls_dh_params_import_pkcs3: %d (%s)", rv, gnutls_strerror(rv));
+        gnutls_dh_params_deinit(dh_params);
         gnutls_certificate_free_credentials(xio->credentials);
         gnutls_deinit(xio->session);
         return GWEN_ERROR_GENERIC;
       }
       GWEN_Buffer_free(dbuf);
 
+      xio->dhParams=dh_params;
       gnutls_certificate_set_dh_params(xio->credentials, dh_params);
     }
   }
@@ -2009,6 +2041,10 @@ int GWEN_SyncIo_Tls_Prepare(GWEN_SYNCIO *sio)
   if (rv<0) {
     DBG_ERROR(GWEN_LOGDOMAIN, "gnutls_credentials_set: %d (%s)", rv, gnutls_strerror(rv));
     gnutls_certificate_free_credentials(xio->credentials);
+    if (xio->dhParams) {
+      gnutls_dh_params_deinit(xio->dhParams);
+      xio->dhParams=NULL;
+    }
     gnutls_deinit(xio->session);
     return GWEN_ERROR_GENERIC;
   }
@@ -2052,6 +2088,10 @@ void GWEN_SyncIo_Tls_UndoPrepare(GWEN_SYNCIO *sio)
 
   if (xio->prepared) {
     gnutls_certificate_free_credentials(xio->credentials);
+    if (xio->dhParams) {
+      gnutls_dh_params_deinit(xio->dhParams);
+      xio->dhParams=NULL;
+    }
     gnutls_deinit(xio->session);
     xio->prepared=0;
   }
@@ -2422,6 +2462,36 @@ int GWEN_SyncIo_Tls_GetPeerCert(GWEN_SYNCIO *sio)
 
 
 
+static int _gwenErrToErrno(int rv, int savedErrno)
+{
+  switch (rv) {
+  case GWEN_ERROR_TIMEOUT:
+    /* GWEN_Socket_Read/Write maps transient non-blocking EAGAIN/EWOULDBLOCK
+     * to GWEN_ERROR_TIMEOUT with errno set, whereas a real select() wait
+     * timeout leaves errno cleared (0). Only map genuine EAGAIN/EWOULDBLOCK
+     * back to EAGAIN so real peer timeouts fail closed instead of spinning. */
+    if (savedErrno==EAGAIN
+#ifdef EWOULDBLOCK
+        || savedErrno==EWOULDBLOCK
+#endif
+       )
+      return EAGAIN;
+#ifdef ETIMEDOUT
+    return ETIMEDOUT;
+#else
+    return EIO;
+#endif
+  case GWEN_ERROR_TRY_AGAIN:
+    return EAGAIN;
+  case GWEN_ERROR_INTERRUPTED:
+    return EINTR;
+  default:
+    return EIO;
+  }
+}
+
+
+
 ssize_t GWEN_SyncIo_Tls_Pull(gnutls_transport_ptr_t p, void *buf, size_t len)
 {
   GWEN_SYNCIO *sio;
@@ -2438,10 +2508,13 @@ ssize_t GWEN_SyncIo_Tls_Pull(gnutls_transport_ptr_t p, void *buf, size_t len)
   baseIo=GWEN_SyncIo_GetBaseIo(sio);
   assert(baseIo);
 
+  errno=0;
   rv=GWEN_SyncIo_Read(baseIo, buf, len);
   if (rv<0) {
+    int savedErrno=errno;
+
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-    gnutls_transport_set_errno(xio->session, errno);
+    gnutls_transport_set_errno(xio->session, _gwenErrToErrno(rv, savedErrno));
     return (ssize_t)-1;
   }
 
@@ -2469,10 +2542,13 @@ ssize_t GWEN_SyncIo_Tls_Push(gnutls_transport_ptr_t p, const void *buf, size_t l
   baseIo=GWEN_SyncIo_GetBaseIo(sio);
   assert(baseIo);
 
+  errno=0;
   rv=GWEN_SyncIo_Write(baseIo, buf, len);
   if (rv<0) {
+    int savedErrno=errno;
+
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
-    gnutls_transport_set_errno(xio->session, errno);
+    gnutls_transport_set_errno(xio->session, _gwenErrToErrno(rv, savedErrno));
     return (ssize_t)-1;
   }
 

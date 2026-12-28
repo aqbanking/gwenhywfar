@@ -39,6 +39,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 
 
@@ -82,22 +83,34 @@ void GWENHYWFAR_CB GWEN_SyncIo_Buffered_FreeData(GWEN_UNUSED void *bp, void *p)
 
 int GWENHYWFAR_CB GWEN_SyncIo_Buffered_Connect(GWEN_SYNCIO *sio)
 {
+  GWEN_SYNCIO_BUFFERED *xio;
   GWEN_SYNCIO *baseIo;
 
-  //GWEN_RingBuffer_Reset(xio->readBuffer);
+  assert(sio);
+  xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_BUFFERED, sio);
+  assert(xio);
+
   baseIo=GWEN_SyncIo_GetBaseIo(sio);
   if (baseIo) {
     int rv;
+    int wasConnected;
 
+    wasConnected=(GWEN_SyncIo_GetStatus(baseIo)==GWEN_SyncIo_Status_Connected);
     rv=GWEN_SyncIo_Connect(baseIo);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       return rv;
     }
+    if (!wasConnected && xio->readBuffer)
+      GWEN_RingBuffer_Reset(xio->readBuffer);
+    GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Connected);
 
     return rv;
   }
 
+  if (GWEN_SyncIo_GetStatus(sio)!=GWEN_SyncIo_Status_Connected && xio->readBuffer)
+    GWEN_RingBuffer_Reset(xio->readBuffer);
+  GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Connected);
   return 0;
 }
 
@@ -105,7 +118,16 @@ int GWENHYWFAR_CB GWEN_SyncIo_Buffered_Connect(GWEN_SYNCIO *sio)
 
 int GWENHYWFAR_CB GWEN_SyncIo_Buffered_Disconnect(GWEN_SYNCIO *sio)
 {
+  GWEN_SYNCIO_BUFFERED *xio;
   GWEN_SYNCIO *baseIo;
+
+  assert(sio);
+  xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_BUFFERED, sio);
+  assert(xio);
+
+  if (xio->readBuffer)
+    GWEN_RingBuffer_Reset(xio->readBuffer);
+  GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Disconnected);
 
   baseIo=GWEN_SyncIo_GetBaseIo(sio);
   if (baseIo) {
@@ -132,7 +154,12 @@ int GWENHYWFAR_CB GWEN_SyncIo_Buffered_Read(GWEN_SYNCIO *sio,
   GWEN_SYNCIO_BUFFERED *xio;
   uint32_t flags;
 
-  assert(size);
+  if (buffer==NULL || size==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid buffer or zero read size");
+    return GWEN_ERROR_INVALID;
+  }
+  if (size>(uint32_t)INT_MAX)
+    size=(uint32_t)INT_MAX;
 
   assert(sio);
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_BUFFERED, sio);
@@ -279,6 +306,8 @@ int GWENHYWFAR_CB GWEN_SyncIo_Buffered_Write(GWEN_SYNCIO *sio,
     if (flags & GWEN_SYNCIO_FLAGS_TRANSPARENT) {
       int rv;
 
+      if (size>(uint32_t)INT_MAX)
+        size=(uint32_t)INT_MAX;
       /* transparent mode, write directly to base io */
       do {
         rv=GWEN_SyncIo_Write(baseIo, buffer, size);
@@ -294,6 +323,10 @@ int GWENHYWFAR_CB GWEN_SyncIo_Buffered_Write(GWEN_SYNCIO *sio,
     else {
       int rv;
 
+      if (size>(uint32_t)INT_MAX) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Line write size exceeds INT_MAX (%u)", (unsigned int)size);
+        return GWEN_ERROR_INVALID;
+      }
       if (size) {
         rv=GWEN_SyncIo_WriteForced(baseIo, buffer, size);
         if (rv<0) {
@@ -303,16 +336,10 @@ int GWENHYWFAR_CB GWEN_SyncIo_Buffered_Write(GWEN_SYNCIO *sio,
       }
 
       if (flags & GWEN_SYNCIO_FLAGS_DOSMODE) {
-        do {
-          rv=GWEN_SyncIo_Write(baseIo, (const uint8_t *) "\r\n", 2);
-        }
-        while (rv==GWEN_ERROR_INTERRUPTED);
+        rv=GWEN_SyncIo_WriteForced(baseIo, (const uint8_t *) "\r\n", 2);
       }
       else {
-        do {
-          rv=GWEN_SyncIo_Write(baseIo, (const uint8_t *) "\n", 1);
-        }
-        while (rv==GWEN_ERROR_INTERRUPTED);
+        rv=GWEN_SyncIo_WriteForced(baseIo, (const uint8_t *) "\n", 1);
       }
 
       if (rv<0) {
@@ -320,7 +347,7 @@ int GWENHYWFAR_CB GWEN_SyncIo_Buffered_Write(GWEN_SYNCIO *sio,
         return rv;
       }
 
-      return size;
+      return (int)size;
     }
   }
   else {
@@ -391,6 +418,7 @@ int GWEN_SyncIo_Buffered_ReadLinesToStringList(GWEN_SYNCIO *sio, int maxLines, G
         break;
       else {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+        GWEN_Buffer_free(tbuf);
         return rv;
       }
     }

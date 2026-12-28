@@ -112,9 +112,15 @@ int GWEN_Url_toDb(const GWEN_URL *st, GWEN_DB_NODE *db)
   if (st->password)
     if (GWEN_DB_SetCharValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "password", st->password))
       return -1;
-  if (st->vars)
-    if (GWEN_DB_AddGroupChildren(st->vars, GWEN_DB_GetGroup(db, GWEN_DB_FLAGS_DEFAULT, "vars")))
+  if (st->vars) {
+    GWEN_DB_NODE *dbVars;
+
+    dbVars=GWEN_DB_GetGroup(db, GWEN_DB_FLAGS_DEFAULT, "vars");
+    if (dbVars==NULL)
       return -1;
+    if (GWEN_DB_AddGroupChildren(dbVars, st->vars))
+      return -1;
+  }
   if (st->url)
     if (GWEN_DB_SetCharValue(db, GWEN_DB_FLAGS_OVERWRITE_VARS, "url", st->url))
       return -1;

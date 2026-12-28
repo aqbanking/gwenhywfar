@@ -287,7 +287,7 @@ int GWEN_PluginManager_AddPathFromWinReg(GWEN_PLUGIN_MANAGER *pm,
 
   assert(pm);
 
-  snprintf(nbuffer, sizeof(nbuffer), keypath);
+  snprintf(nbuffer, sizeof(nbuffer), "%s", keypath);
 
   /* open the key */
   if (RegOpenKey(HKEY_LOCAL_MACHINE, nbuffer, &hkey)) {
@@ -470,6 +470,11 @@ GWEN_PLUGIN *GWEN_PluginManager_LoadPluginFile(GWEN_PLUGIN_MANAGER *pm, const ch
   GWEN_BUFFER *nbuf;
   const char *s;
   int err;
+
+  if (pm==NULL || pm->name==NULL || modname==NULL || *modname==0 || fname==NULL || *fname==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid arguments for LoadPluginFile");
+    return 0;
+  }
 
   ll=GWEN_LibLoader_new();
   if (GWEN_LibLoader_OpenLibrary(ll, fname)) {

@@ -142,7 +142,10 @@ void GWEN_Tree2_AddChild(GWEN_TREE2_ELEMENT *where, GWEN_TREE2_ELEMENT *el)
 
 void GWEN_Tree2_InsertChild(GWEN_TREE2_ELEMENT *where, GWEN_TREE2_ELEMENT *el)
 {
+  el->prevElement=NULL;
   el->nextElement=where->firstChild;
+  if (where->firstChild)
+    where->firstChild->prevElement=el;
   where->firstChild=el;
 
   if (where->lastChild==NULL)
@@ -205,7 +208,7 @@ uint32_t GWEN_Tree2Element_GetChildrenCount(const GWEN_TREE2_ELEMENT *el)
       child=child->nextElement;
     }
   }
-  return 0;
+  return num;
 }
 
 
@@ -277,8 +280,8 @@ int _compare(const void *a, const void *b, void *f)
   const GWEN_TREE2_ELEMENT *elB;
 
   cb=(GWEN_TREE2_COMPARE_CB) f;
-  elA=(GWEN_TREE2_ELEMENT*) a;
-  elB=(GWEN_TREE2_ELEMENT*) b;
+  elA=*(const GWEN_TREE2_ELEMENT * const *) a;
+  elB=*(const GWEN_TREE2_ELEMENT * const *) b;
   return cb(elA->data, elB->data);
 }
 

@@ -31,6 +31,8 @@
 
 
 #include "nogui_p.h"
+#include <gwenhywfar/error.h>
+#include <gwenhywfar/ssl_cert_descr.h>
 
 
 
@@ -253,7 +255,7 @@ int GWENHYWFAR_CB _inputBox(GWEN_UNUSED GWEN_GUI *gui,
               GWEN_UNUSED int maxLen,
               GWEN_UNUSED uint32_t guiid)
 {
-  return 0;
+  return GWEN_ERROR_NOT_IMPLEMENTED;
 }
 
 
@@ -347,7 +349,7 @@ int GWENHYWFAR_CB _getPassword(GWEN_UNUSED GWEN_GUI *gui,
                  GWEN_UNUSED GWEN_DB_NODE *methodParams,
                  GWEN_UNUSED uint32_t guiid)
 {
-  return 0;
+  return GWEN_ERROR_NOT_IMPLEMENTED;
 }
 
 
@@ -385,10 +387,12 @@ int GWENHYWFAR_CB _waitForSockets(GWEN_UNUSED GWEN_GUI *gui,
 
 
 int GWENHYWFAR_CB _checkCert(GWEN_UNUSED GWEN_GUI *gui,
-               GWEN_UNUSED const GWEN_SSLCERTDESCR *cert,
+               const GWEN_SSLCERTDESCR *cert,
                GWEN_UNUSED GWEN_SYNCIO *sio,
                GWEN_UNUSED uint32_t guiid)
 {
+  if (cert==NULL || GWEN_SslCertDescr_GetIsError(cert))
+    return GWEN_ERROR_SSL_SECURITY;
   return 0;
 }
 
@@ -399,7 +403,7 @@ int GWENHYWFAR_CB _keyDataFromTextOpenSsl(GWEN_UNUSED GWEN_GUI *gui,
                             GWEN_UNUSED unsigned char *buffer,
                             GWEN_UNUSED unsigned int bufLength)
 {
-  return 0;
+  return GWEN_ERROR_NOT_IMPLEMENTED;
 }
 
 
@@ -444,7 +448,7 @@ int GWENHYWFAR_CB _readDialogPrefs(GWEN_UNUSED GWEN_GUI *gui,
                      GWEN_UNUSED const char *altName,
                      GWEN_UNUSED GWEN_DB_NODE **pDb)
 {
-  return 0;
+  return GWEN_ERROR_NOT_IMPLEMENTED;
 }
 
 
@@ -477,7 +481,7 @@ int GWENHYWFAR_CB _getSyncio(GWEN_UNUSED GWEN_GUI *gui,
                GWEN_UNUSED int defaultPort,
                GWEN_UNUSED GWEN_SYNCIO **pSio)
 {
-  return 0;
+  return GWEN_ERROR_NOT_IMPLEMENTED;
 }
 
 

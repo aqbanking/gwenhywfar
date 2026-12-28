@@ -310,6 +310,7 @@ GWEN_FSLOCK_RESULT GWEN_FSLock_Lock(GWEN_FSLOCK *fl, int timeout, uint32_t gid)
         double d;
 
         if (timeout==GWEN_TIMEOUT_NONE) {
+          GWEN_Time_free(t0);
           GWEN_Gui_ProgressEnd(progressId);
           return GWEN_FSLock_ResultTimeout;
         }
@@ -331,6 +332,7 @@ GWEN_FSLOCK_RESULT GWEN_FSLock_Lock(GWEN_FSLOCK *fl, int timeout, uint32_t gid)
         err=GWEN_Gui_ProgressAdvance(progressId, (uint64_t)d);
         if (err) {
           DBG_ERROR(GWEN_LOGDOMAIN, "User aborted.");
+          GWEN_Time_free(t0);
           GWEN_Gui_ProgressEnd(progressId);
           return GWEN_FSLock_ResultUserAbort;
         }

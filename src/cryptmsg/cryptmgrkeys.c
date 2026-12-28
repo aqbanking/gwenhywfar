@@ -24,6 +24,8 @@
 #include <gwenhywfar/crypthead.h>
 #include <gwenhywfar/text.h>
 
+#include <limits.h>
+
 
 
 GWEN_INHERIT(GWEN_CRYPTMGR, GWEN_CRYPTMGR_KEYS);
@@ -208,11 +210,15 @@ GWEN_CryptMgrKeys_VerifyData(GWEN_CRYPTMGR *cm,
   }
 
   ksize=GWEN_Crypt_Key_GetKeySize(xcm->peerKey);
+  if (ksize<=0 || ksize>INT_MAX-16) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid peer key size (%d)", ksize);
+    return GWEN_ERROR_INVALID;
+  }
 
   /* the padding algo uses random numbers, so we must use the encrypt function and
    * compare the decoded and unpadded signature with the hash of the source data
    */
-  tbuf=GWEN_Buffer_new(0, ksize+16, 0, 1);
+  tbuf=GWEN_Buffer_new(0, (uint32_t)ksize+16, 0, 1);
   l=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf);
   rv=GWEN_Crypt_Key_Encipher(xcm->peerKey,
                              pSignature, lSignature,

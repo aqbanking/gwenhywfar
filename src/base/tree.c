@@ -112,7 +112,10 @@ void GWEN_Tree_Insert(GWEN_TREE *l, GWEN_TREE_ELEMENT *el)
     DBG_ERROR(GWEN_LOGDOMAIN, "Element is already part of a list");
   }
   else {
+    el->prevElement=NULL;
     el->nextElement=l->firstElement;
+    if (l->firstElement)
+      l->firstElement->prevElement=el;
     l->firstElement=el;
 
     if (l->lastElement==0)
@@ -188,8 +191,8 @@ void GWEN_Tree_Replace(GWEN_TREE_ELEMENT *elToReplace, GWEN_TREE_ELEMENT *elRepl
       assert(0);
     }
     else {
-      elReplacement->nextElement=NULL;
-      elReplacement->prevElement=NULL;
+      elReplacement->nextElement=elToReplace->nextElement;
+      elReplacement->prevElement=elToReplace->prevElement;
       elReplacement->parent=NULL;
 
       elReplacement->treePtr=elToReplace->treePtr;
@@ -214,11 +217,9 @@ void GWEN_Tree_Replace(GWEN_TREE_ELEMENT *elToReplace, GWEN_TREE_ELEMENT *elRepl
       if (elToReplace->parent) {
         elReplacement->parent=elToReplace->parent;
         if (elToReplace->parent->firstChild==elToReplace)
-          elToReplace->parent->firstChild=elToReplace;
+          elToReplace->parent->firstChild=elReplacement;
         if (elToReplace->parent->lastChild==elToReplace)
-          elToReplace->parent->lastChild=elToReplace;
-        elToReplace->count-=(elToReplace->count)+1;
-        elToReplace->count+=(elReplacement->count)+1;
+          elToReplace->parent->lastChild=elReplacement;
       }
 
       elToReplace->nextElement=NULL;
@@ -265,7 +266,10 @@ void GWEN_Tree_InsertChild(GWEN_TREE_ELEMENT *where, GWEN_TREE_ELEMENT *el)
     assert(0);
   }
   else {
+    el->prevElement=NULL;
     el->nextElement=where->firstChild;
+    if (where->firstChild)
+      where->firstChild->prevElement=el;
     where->firstChild=el;
 
     if (where->lastChild==NULL)

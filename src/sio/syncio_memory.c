@@ -39,6 +39,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 
 
@@ -65,6 +66,10 @@ GWEN_SYNCIO *GWEN_SyncIo_Memory_new(GWEN_BUFFER *buffer, int take)
   }
   else {
     xio->buffer=GWEN_Buffer_new(0, 256, 0, 1);
+    if (xio->buffer==NULL) {
+      GWEN_SyncIo_free(sio);
+      return NULL;
+    }
     xio->own=1;
   }
 
@@ -96,9 +101,16 @@ GWEN_SYNCIO *GWEN_SyncIo_Memory_fromBuffer(const uint8_t *buffer, int size)
   }
 
   xio->buffer=GWEN_Buffer_new(0, size, 0, 1);
+  if (xio->buffer==NULL) {
+    GWEN_SyncIo_free(sio);
+    return NULL;
+  }
   xio->own=1;
   if (buffer && size>0) {
-    GWEN_Buffer_AppendBytes(xio->buffer, (const char *) buffer, size);
+    if (GWEN_Buffer_AppendBytes(xio->buffer, (const char *) buffer, size)<0) {
+      GWEN_SyncIo_free(sio);
+      return NULL;
+    }
     GWEN_Buffer_Rewind(xio->buffer);
   }
   GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Connected);
@@ -164,6 +176,11 @@ int GWENHYWFAR_CB GWEN_SyncIo_Memory_Read(GWEN_SYNCIO *sio,
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_MEMORY, sio);
   assert(xio);
 
+  if (buffer==NULL && size>0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid NULL buffer");
+    return GWEN_ERROR_INVALID;
+  }
+
   if (xio->buffer==NULL) {
     DBG_ERROR(GWEN_LOGDOMAIN, "No buffer");
     return GWEN_ERROR_INTERNAL;
@@ -177,10 +194,14 @@ int GWENHYWFAR_CB GWEN_SyncIo_Memory_Read(GWEN_SYNCIO *sio,
 
   if (size>bytesLeft)
     size=bytesLeft;
-  memmove(buffer, GWEN_Buffer_GetPosPointer(xio->buffer), size);
-  GWEN_Buffer_IncrementPos(xio->buffer, size);
+  if (size>(uint32_t)INT_MAX)
+    size=(uint32_t)INT_MAX;
+  if (size>0) {
+    memmove(buffer, GWEN_Buffer_GetPosPointer(xio->buffer), size);
+    GWEN_Buffer_IncrementPos(xio->buffer, size);
+  }
 
-  return size;
+  return (int)size;
 }
 
 
@@ -195,10 +216,18 @@ int GWENHYWFAR_CB GWEN_SyncIo_Memory_Write(GWEN_SYNCIO *sio,
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_MEMORY, sio);
   assert(xio);
 
+  if (buffer==NULL && size>0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid NULL buffer");
+    return GWEN_ERROR_INVALID;
+  }
+
   if (xio->buffer==NULL) {
     DBG_ERROR(GWEN_LOGDOMAIN, "No socket");
     return GWEN_ERROR_INTERNAL;
   }
+
+  if (size>(uint32_t)INT_MAX)
+    size=(uint32_t)INT_MAX;
 
   if (size) {
     int rv;
@@ -210,7 +239,7 @@ int GWENHYWFAR_CB GWEN_SyncIo_Memory_Write(GWEN_SYNCIO *sio,
     }
   }
 
-  return size;
+  return (int)size;
 }
 
 

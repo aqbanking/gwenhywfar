@@ -387,7 +387,6 @@ int GWEN_Crypt_Token_PluginManager_CheckToken(GWEN_PLUGIN_MANAGER *pm,
           GWEN_Gui_ProgressEnd(progressId);
           GWEN_PluginDescription_List2Iterator_free(pit);
           GWEN_PluginDescription_List2_freeAll(pdl);
-          GWEN_Gui_ProgressEnd(progressId);
           return err;
         }
 
@@ -469,10 +468,11 @@ int _checkPlugin(GWEN_PLUGIN *pl, GWEN_BUFFER *typeName, GWEN_BUFFER *tokenName,
 			  GWEN_LoggerLevel_Info,
 			  I18N("Plugin \"%s\": Unexpected error (%d)"),
 			  GWEN_Plugin_GetName(pl), rv);
+    GWEN_Buffer_free(lTokenName);
     return GWEN_ERROR_GENERIC;
-    break;
   } /* switch */
 
+  GWEN_Buffer_free(lTokenName);
   return 0;
 }
 

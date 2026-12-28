@@ -462,6 +462,9 @@ int GWEN_IdList64_HasId(const GWEN_IDLIST64 *idl, uint64_t wantedId)
   int entriesPerTable=GWEN_IdList64_GetTableMaxEntries(idl);
   int numTables=GWEN_IdList64_GetUsedTables(idl);
 
+  if (wantedId==0)
+    return 0;
+
   for (idx=0; idx<numTables; idx++) {
     GWEN_IDTABLE64 *idt;
 
@@ -487,6 +490,9 @@ int GWEN_IdList64_DelId(GWEN_IDLIST64 *idl, uint64_t wantedId)
   int entriesPerTable=GWEN_IdList64_GetTableMaxEntries(idl);
   int numTables=GWEN_IdList64_GetUsedTables(idl);
 
+  if (wantedId==0)
+    return 0;
+
   for (idx=0; idx<numTables; idx++) {
     GWEN_IDTABLE64 *idt;
 
@@ -496,7 +502,32 @@ int GWEN_IdList64_DelId(GWEN_IDLIST64 *idl, uint64_t wantedId)
 
       for (i=0; i<entriesPerTable; i++) {
         if (idt->ptrEntries[i]==wantedId) {
+          int rv;
+
+          rv=GWEN_SimplePtrList_EnsureWritability(idl);
+          if (rv<0) {
+            DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+            return rv;
+          }
+          idt=GWEN_IdList64_GetTableAt(idl, idx);
+          if (idt==NULL)
+            return GWEN_ERROR_INTERNAL;
+          if (!(GWEN_IdTable64_GetRuntimeFlags(idt) & GWEN_IDTABLE64_RUNTIME_FLAGS_ISCOPY) ||
+              idt->refCount>1) {
+            GWEN_IDTABLE64 *pTableCopy;
+
+            pTableCopy=GWEN_IdTable64_dup(idt);
+            GWEN_IdList64_SetTableAt(idl, idx, pTableCopy);
+            GWEN_IdTable64_free(pTableCopy);
+            idt=pTableCopy;
+            GWEN_IdTable64_AddRuntimeFlags(idt, GWEN_IDTABLE64_RUNTIME_FLAGS_ISCOPY);
+          }
           idt->ptrEntries[i]=0;
+          if (idt->freeEntries<idt->maxEntries)
+            idt->freeEntries++;
+          if (idt->freeEntries==idt->maxEntries)
+            idt->highestEntry=0;
+          GWEN_IdTable64_AddRuntimeFlags(idt, GWEN_IDTABLE64_RUNTIME_FLAGS_DIRTY);
           GWEN_IdList64_DecIdCounter(idl);
           return 1;
         }

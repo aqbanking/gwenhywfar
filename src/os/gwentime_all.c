@@ -527,7 +527,7 @@ int GWEN_Time_Compare(const GWEN_TIME *t1, const GWEN_TIME *t0)
 double GWEN_Time_Milliseconds(const GWEN_TIME *t)
 {
   assert(t);
-  return (double)((t->secs*1000)+(t->msecs));
+  return (((double)t->secs)*1000.0)+((double)t->msecs);
 }
 
 
@@ -778,7 +778,16 @@ void GWEN_Time__fillTmplChars(const GWEN_TIME *t,
     snprintf(buffer, sizeof(buffer)-1, "%0*d", GWEN_TIME_TMPL_MAX_COUNT, v);
     buffer[sizeof(buffer)-1]=0;
     e->content=strdup(buffer);
-    e->nextChar=strlen(e->content)-(e->count);
+    if (e->content) {
+      size_t clen=strlen(e->content);
+
+      if (e->count>(int)clen)
+        e->nextChar=0;
+      else
+        e->nextChar=(int)clen-(e->count);
+    }
+    else
+      e->nextChar=0;
     e=GWEN_TimeTmplChar_List_Next(e);
   }
 }
@@ -803,8 +812,10 @@ int GWEN_Time__toString(const GWEN_TIME *t, const char *tmpl,
       char c;
 
       e=GWEN_Time__findTmplChar(ll, *s);
-      assert(e);
-      assert(e->content);
+      if (e==NULL || e->content==NULL) {
+        GWEN_TimeTmplChar_List_free(ll);
+        return GWEN_ERROR_MEMORY_FULL;
+      }
       if (s[1]=='*') {
         /* append full string */
         GWEN_Buffer_AppendString(buf, e->content);
@@ -812,9 +823,10 @@ int GWEN_Time__toString(const GWEN_TIME *t, const char *tmpl,
         s++;
       }
       else {
-        c=e->content[e->nextChar++];
-        assert(c);
-        GWEN_Buffer_AppendByte(buf, c);
+        if (e->content[e->nextChar]) {
+          c=e->content[e->nextChar++];
+          GWEN_Buffer_AppendByte(buf, c);
+        }
       }
     }
     else

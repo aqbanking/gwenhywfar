@@ -51,6 +51,21 @@
 GWEN_INHERIT(GWEN_SYNCIO, GWEN_SYNCIO_HTTP)
 
 
+static int _isHttpTokenChar(unsigned char c)
+{
+  if ((c>='0' && c<='9') || (c>='A' && c<='Z') || (c>='a' && c<='z'))
+    return 1;
+  switch (c) {
+  case '!': case '#': case '$': case '%': case '&': case '\'': case '*':
+  case '+': case '-': case '.': case '^': case '_': case '`': case '|':
+  case '~':
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+
 
 GWEN_SYNCIO *GWEN_SyncIo_Http_new(GWEN_SYNCIO *baseIo)
 {
@@ -125,6 +140,10 @@ int GWENHYWFAR_CB GWEN_SyncIo_Http_Connect(GWEN_SYNCIO *sio)
 
   GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Connected);
   GWEN_SyncIo_Http_SetReadIdle(sio);
+  xio->writeMode=GWEN_SyncIo_Http_Mode_Idle;
+  xio->currentReadChunkSize=-1;
+  xio->currentReadBodySize=-1;
+  xio->currentWriteBodySize=-1;
 
   return 0;
 }
@@ -257,6 +276,7 @@ int GWENHYWFAR_CB GWEN_SyncIo_Http_Read(GWEN_SYNCIO *sio,
       rv2=GWEN_SyncIo_Http_ReadLine(sio, tbuf);
       if (rv2<0) {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv2);
+        xio->readMode=GWEN_SyncIo_Http_Mode_Error;
         GWEN_Buffer_free(tbuf);
         return rv2;
       }
@@ -364,6 +384,12 @@ int GWENHYWFAR_CB GWEN_SyncIo_Http_Write(GWEN_SYNCIO *sio,
       return rv;
     }
     if (size==0) {
+      /* terminate final 0-size chunk with empty trailer line (CRLF) */
+      rv=GWEN_SyncIo_WriteForced(baseIo, (const uint8_t *) "\r\n", 2);
+      if (rv<0) {
+        xio->writeMode=GWEN_SyncIo_Http_Mode_Error;
+        return rv;
+      }
       /* chunksize is 0, body ended */
       GWEN_SyncIo_Http_SetWriteIdle(sio);
       return 0;
@@ -374,6 +400,8 @@ int GWENHYWFAR_CB GWEN_SyncIo_Http_Write(GWEN_SYNCIO *sio,
   }
 
   if (xio->writeMode==GWEN_SyncIo_Http_Mode_Chunk) {
+    int rv2;
+
     /* we want to write binary data transparently */
     GWEN_SyncIo_AddFlags(baseIo, GWEN_SYNCIO_FLAGS_TRANSPARENT);
     rv=GWEN_SyncIo_WriteForced(baseIo, buffer, size);
@@ -381,15 +409,20 @@ int GWENHYWFAR_CB GWEN_SyncIo_Http_Write(GWEN_SYNCIO *sio,
       xio->writeMode=GWEN_SyncIo_Http_Mode_Error;
       return rv;
     }
+    rv2=GWEN_SyncIo_WriteForced(baseIo, (const uint8_t *) "\r\n", 2);
+    if (rv2<0) {
+      xio->writeMode=GWEN_SyncIo_Http_Mode_Error;
+      return rv2;
+    }
     xio->writeMode=GWEN_SyncIo_Http_Mode_ChunkSize;
 
     return rv;
   }
 
   if (xio->writeMode==GWEN_SyncIo_Http_Mode_Body) {
-    if ((xio->currentWriteBodySize!=-1) &&
-        ((int)size>xio->currentWriteBodySize)) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Size is beyond total body size (%d)!", size);
+    if ((xio->currentWriteBodySize>=0) &&
+        (size>(uint32_t)xio->currentWriteBodySize)) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Size is beyond total body size (%u)!", (unsigned int)size);
       xio->writeMode=GWEN_SyncIo_Http_Mode_Error;
       return GWEN_ERROR_INVALID;
     }
@@ -450,6 +483,10 @@ int GWEN_SyncIo_Http_ReadLine(GWEN_SYNCIO *sio, GWEN_BUFFER *tbuf)
       return rv;
     }
     else if (rv>0) {
+      if (memchr(p, 0, (size_t)rv)!=NULL) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in HTTP line");
+        return GWEN_ERROR_BAD_DATA;
+      }
       GWEN_Buffer_IncrementPos(tbuf, rv);
       GWEN_Buffer_AdjustUsedBytes(tbuf);
       if (p[rv-1]==10) {
@@ -531,7 +568,12 @@ int GWEN_SyncIo_Http_ParseCommand(GWEN_SYNCIO *sio, const char *buffer)
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_HTTP, sio);
   assert(xio);
 
+  if (buffer==NULL)
+    return GWEN_ERROR_INVALID;
+
   tmp=strdup(buffer);
+  if (tmp==NULL)
+    return GWEN_ERROR_MEMORY_FULL;
   s=tmp;
 
   /* read command */
@@ -705,15 +747,17 @@ int GWEN_SyncIo_Http_ParseHeader(GWEN_SYNCIO *sio, char *buf)
       *pNext=0;
       pNext++;
     }
-    while (*p && (*p==32 || *p==9))
-      p++;
     if (*p) {
+      if (*p==32 || *p==9) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected leading whitespace in HTTP header");
+        return GWEN_ERROR_BAD_DATA;
+      }
       pVarBegin=p;
-      while (*p && *p!=':' && *p>32 && *p<127)
+      while (*p && _isHttpTokenChar((unsigned char)*p))
         p++;
       pVarEnd=p;
-      if (*p!=':') {
-        DBG_INFO(GWEN_LOGDOMAIN, "No separator after variable name in received header");
+      if (pVarEnd==pVarBegin || *p!=':') {
+        DBG_INFO(GWEN_LOGDOMAIN, "Invalid or missing header name in received HTTP header");
         return GWEN_ERROR_BAD_DATA;
       }
       *pVarEnd=0;
@@ -754,8 +798,8 @@ int GWEN_SyncIo_Http_ParseHeader(GWEN_SYNCIO *sio, char *buf)
      * a timeout when receiving an error from a special server
      */
     rcode=GWEN_DB_GetIntValue(xio->dbStatusIn, "code", 0, -1);
-    if (rcode<0 || rcode>=300) {
-      /* no body */
+    if (rcode<200 || rcode==204 || rcode>=300) {
+      /* no body (1xx informational, 204 No Content, 3xx+, or passive request) */
       GWEN_SyncIo_Http_SetReadIdle(sio);
     }
   }
@@ -800,6 +844,11 @@ int GWEN_SyncIo_Http_ReadHeader(GWEN_SYNCIO *sio)
       return rv;
     }
     else if (rv>0) {
+      if (memchr(p, 0, (size_t)rv)!=NULL) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in HTTP header");
+        GWEN_Buffer_free(tbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
       GWEN_Buffer_IncrementPos(tbuf, rv);
       GWEN_Buffer_AdjustUsedBytes(tbuf);
       if (p[rv-1]==10) {
@@ -1168,7 +1217,7 @@ int GWEN_SyncIo_Http_WriteHeader(GWEN_SYNCIO *sio)
       }
       else if (vtype==GWEN_DB_NodeType_ValueInt) {
         i=GWEN_DB_GetIntValueFromNode(dbVal);
-        if (i!=-1 || strcasecmp(GWEN_DB_VariableName(dbVar), "Content-Length")==0) {
+        if (i!=-1 || strcasecmp(GWEN_DB_VariableName(dbVar), "Content-Length")!=0) {
           char numbuf[32];
 
           /* don't write body size of -1 */

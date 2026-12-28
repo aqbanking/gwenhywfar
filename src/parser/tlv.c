@@ -298,54 +298,89 @@ int GWEN_TLV_DirectlyToBuffer(unsigned int tagType,
                               int isBerTlv,
                               GWEN_BUFFER *mbuf)
 {
-  if (tagLength==-1)
-    tagLength=strlen(tagData);
+  if (mbuf==NULL || tagLength<-1)
+    return GWEN_ERROR_INVALID;
+
+  if (tagLength==-1) {
+    size_t slen;
+
+    if (tagData==NULL)
+      return GWEN_ERROR_INVALID;
+    slen=strlen((const char *)tagData);
+    if (slen>(size_t)(isBerTlv?65535:255))
+      return GWEN_ERROR_BAD_DATA;
+    tagLength=(int)slen;
+  }
+  else if (tagLength>0 && tagData==NULL) {
+    return GWEN_ERROR_INVALID;
+  }
 
   if (isBerTlv) {
     unsigned char j;
 
+    if (tagLength>65535) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "BER-TLV payload too large (%d)", tagLength);
+      return GWEN_ERROR_BAD_DATA;
+    }
+
     /* write tag type */
-    j=tagMode;
+    j=(unsigned char)tagMode;
     if (tagType>=0x1f) {
       j|=0x1f;
-      GWEN_Buffer_AppendByte(mbuf, j);
-      GWEN_Buffer_AppendByte(mbuf, (unsigned char)tagType);
+      if (GWEN_Buffer_AppendByte(mbuf, j)<0 ||
+          GWEN_Buffer_AppendByte(mbuf, (unsigned char)tagType)<0)
+        return GWEN_ERROR_MEMORY_FULL;
     }
     else {
-      j|=tagType;
-      GWEN_Buffer_AppendByte(mbuf, j);
+      j|=(unsigned char)tagType;
+      if (GWEN_Buffer_AppendByte(mbuf, j)<0)
+        return GWEN_ERROR_MEMORY_FULL;
     }
 
     /* write tag length */
     if (tagLength>255) {
       /* two byte size */
-      GWEN_Buffer_AppendByte(mbuf, 0x82);
-      GWEN_Buffer_AppendByte(mbuf, ((tagLength>>8) & 0xff));
-      GWEN_Buffer_AppendByte(mbuf, (tagLength & 0xff));
+      if (GWEN_Buffer_AppendByte(mbuf, 0x82)<0 ||
+          GWEN_Buffer_AppendByte(mbuf, (unsigned char)((tagLength>>8) & 0xff))<0 ||
+          GWEN_Buffer_AppendByte(mbuf, (unsigned char)(tagLength & 0xff))<0)
+        return GWEN_ERROR_MEMORY_FULL;
     }
     else if (tagLength>127) {
       /* one byte size */
-      GWEN_Buffer_AppendByte(mbuf, 0x81);
-      GWEN_Buffer_AppendByte(mbuf, (tagLength & 0xff));
+      if (GWEN_Buffer_AppendByte(mbuf, 0x81)<0 ||
+          GWEN_Buffer_AppendByte(mbuf, (unsigned char)(tagLength & 0xff))<0)
+        return GWEN_ERROR_MEMORY_FULL;
     }
     else {
-      GWEN_Buffer_AppendByte(mbuf, (tagLength & 0x7f));
+      if (GWEN_Buffer_AppendByte(mbuf, (unsigned char)(tagLength & 0x7f))<0)
+        return GWEN_ERROR_MEMORY_FULL;
     }
 
     /* write tag data */
-    if (tagLength)
-      GWEN_Buffer_AppendBytes(mbuf, tagData, tagLength);
+    if (tagLength>0) {
+      if (GWEN_Buffer_AppendBytes(mbuf, tagData, (uint32_t)tagLength)<0)
+        return GWEN_ERROR_MEMORY_FULL;
+    }
   }
   else {
+    if (tagLength>255) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Simple TLV payload too large (%d)", tagLength);
+      return GWEN_ERROR_BAD_DATA;
+    }
+
     /* write tag type */
-    GWEN_Buffer_AppendByte(mbuf, (unsigned char)tagType);
+    if (GWEN_Buffer_AppendByte(mbuf, (unsigned char)tagType)<0)
+      return GWEN_ERROR_MEMORY_FULL;
 
     /* write tag length */
-    GWEN_Buffer_AppendByte(mbuf, (tagLength & 0xff));
+    if (GWEN_Buffer_AppendByte(mbuf, (unsigned char)(tagLength & 0xff))<0)
+      return GWEN_ERROR_MEMORY_FULL;
 
     /* write tag data */
-    if (tagLength)
-      GWEN_Buffer_AppendBytes(mbuf, tagData, tagLength);
+    if (tagLength>0) {
+      if (GWEN_Buffer_AppendBytes(mbuf, tagData, (uint32_t)tagLength)<0)
+        return GWEN_ERROR_MEMORY_FULL;
+    }
   }
 
   return 0;

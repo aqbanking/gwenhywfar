@@ -34,6 +34,7 @@
 #include <gwenhywfar/debug.h>
 #include <gwenhywfar/text.h>
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -168,6 +169,8 @@ int GWEN_Buffer_ReserveBytes(GWEN_BUFFER *bf, uint32_t res)
     memmove(bf->ptr+res, bf->ptr, bf->bytesUsed);
     bf->ptr+=res;
     bf->bufferSize-=res;
+    if (bf->bytesUsed<bf->bufferSize)
+      bf->ptr[bf->bytesUsed]=0;
     return 0;
   }
   else {
@@ -410,7 +413,12 @@ int GWEN_Buffer_AppendByte(GWEN_BUFFER *bf, char c)
     return GWEN_ERROR_PERMISSIONS;
   }
 
-  if (bf->bytesUsed+1+1 > bf->bufferSize) {
+  if (bf->bytesUsed>=((uint32_t)-1)-1U) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "AppendByte would wrap buffer counters");
+    return GWEN_ERROR_BUFFER_OVERFLOW;
+  }
+
+  if (bf->bytesUsed+2U > bf->bufferSize) {
     rv=GWEN_Buffer_AllocRoom(bf, 1+1);
     if (rv<0) {
       DBG_DEBUG(GWEN_LOGDOMAIN, "here");
@@ -1133,33 +1141,75 @@ int GWEN_Buffer_AppendArgs(GWEN_BUFFER *bf, const char *fmt, ...)
 
 
 
+static const char *_bufferFindCaseMem(const char *hay, uint32_t hayLen,
+                                      const char *needle, size_t needleLen)
+{
+  uint32_t i;
+
+  if (needleLen==0)
+    return hay;
+  if (needleLen>(size_t)hayLen)
+    return NULL;
+
+  for (i=0; i<=hayLen-(uint32_t)needleLen; i++) {
+    size_t j;
+
+    for (j=0; j<needleLen; j++) {
+      if (tolower((unsigned char)hay[i+j])!=tolower((unsigned char)needle[j]))
+        break;
+    }
+    if (j==needleLen)
+      return hay+i;
+  }
+  return NULL;
+}
+
+
+
 int GWEN_Buffer_KeepTextBetweenStrings(GWEN_BUFFER *bf,
                                        const char *openingString,
                                        const char *closingString,
                                        int onlyBetween)
 {
   const char *ptr;
+  const char *nul;
+  uint32_t effLen;
+  size_t openLen;
 
-  ptr=GWEN_Text_StrCaseStr(bf->ptr, openingString);
+  if (bf==NULL || bf->ptr==NULL || openingString==NULL || closingString==NULL)
+    return GWEN_ERROR_INVALID;
+
+  effLen=bf->bytesUsed;
+  nul=(const char *)memchr(bf->ptr, 0, (size_t)effLen);
+  if (nul)
+    effLen=(uint32_t)(nul-bf->ptr);
+
+  openLen=strlen(openingString);
+  ptr=_bufferFindCaseMem(bf->ptr, effLen, openingString, openLen);
   if (ptr) {
-    int startPos=-1;
-    int endPos=-1;
+    uint32_t startPos;
+    uint32_t afterOpen;
+    uint32_t endPos=0;
+    int hasEnd=0;
+    size_t closeLen;
 
-    startPos=(ptr-bf->ptr);
+    closeLen=strlen(closingString);
+    startPos=(uint32_t)(ptr-bf->ptr);
+    afterOpen=startPos+(uint32_t)openLen;
     if (onlyBetween)
-      startPos+=strlen(openingString);
-    ptr+=strlen(openingString);
-    ptr=GWEN_Text_StrCaseStr(ptr, closingString);
+      startPos=afterOpen;
+    ptr=_bufferFindCaseMem(bf->ptr+afterOpen, effLen-afterOpen, closingString, closeLen);
     if (ptr) {
-      endPos=(ptr-bf->ptr);
+      endPos=(uint32_t)(ptr-bf->ptr);
       if (!onlyBetween)
-        endPos+=strlen(closingString);
+        endPos+=(uint32_t)closeLen;
+      hasEnd=1;
     }
 
-    if (endPos!=-1)
-      GWEN_Buffer_Crop(bf, startPos, (endPos-startPos));
+    if (hasEnd)
+      GWEN_Buffer_Crop(bf, startPos, endPos-startPos);
     else
-      GWEN_Buffer_Crop(bf, startPos, (bf->bytesUsed-startPos)+1);
+      GWEN_Buffer_Crop(bf, startPos, bf->bytesUsed-startPos);
     return 0;
   }
   return GWEN_ERROR_NOT_FOUND;

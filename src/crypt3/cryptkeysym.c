@@ -25,6 +25,17 @@
 GWEN_INHERIT(GWEN_CRYPT_KEY, GWEN_CRYPT_KEY_SYM)
 
 
+static void _keySymWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len--)
+    *p++=0;
+}
+
+
 
 
 
@@ -261,7 +272,10 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeySym_fromData(GWEN_CRYPT_CRYPTALGOID cryptAlgoId, i
 
   /* store key data */
   xk->keyData=(uint8_t *) malloc(kl);
-  assert(xk->keyData);
+  if (xk->keyData==NULL) {
+    GWEN_Crypt_Key_free(k);
+    return NULL;
+  }
   memmove(xk->keyData, kd, kl);
   xk->keyLen=kl;
 
@@ -339,7 +353,10 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeySym__fromDb(GWEN_CRYPT_CRYPTALGOID cryptAlgoId,
 
   /* store key data */
   xk->keyData=(uint8_t *) malloc(len);
-  assert(xk->keyData);
+  if (xk->keyData==NULL) {
+    GWEN_Crypt_Key_free(k);
+    return NULL;
+  }
   memmove(xk->keyData, p, len);
   xk->keyLen=len;
 
@@ -442,7 +459,10 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeySym_fromDb(GWEN_CRYPT_CRYPTMODE mode, GWEN_DB_NODE
 
   /* store key data */
   xk->keyData=(uint8_t *) malloc(len);
-  assert(xk->keyData);
+  if (xk->keyData==NULL) {
+    GWEN_Crypt_Key_free(k);
+    return NULL;
+  }
   memmove(xk->keyData, p, len);
   xk->keyLen=len;
 
@@ -504,7 +524,7 @@ int GWEN_Crypt_KeySym_SetKeyData(GWEN_CRYPT_KEY *k, const uint8_t *kd, uint32_t 
   assert(xk);
 
   if (xk->keyData && xk->keyLen) {
-    memset(xk->keyData, 0, xk->keyLen);
+    _keySymWipeMem(xk->keyData, xk->keyLen);
     free(xk->keyData);
   }
 
@@ -563,7 +583,7 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeyDes3K_Generate(GWEN_CRYPT_CRYPTMODE mode,
 
   GWEN_Crypt_Random(quality, kd, 16);
   k=GWEN_Crypt_KeyDes3K_fromData(mode, keySize, kd, 16);
-  memset(kd, 0, 16);
+  _keySymWipeMem(kd, 16);
 
   return k;
 }
@@ -573,7 +593,7 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeyDes3K_Generate(GWEN_CRYPT_CRYPTMODE mode,
 GWEN_CRYPT_KEY *GWEN_Crypt_KeyDes3K_fromData(GWEN_CRYPT_CRYPTMODE mode, int keySize,
                                              const uint8_t *kd, uint32_t kl)
 {
-  if (kl==16) {
+  if (kl==16 && kd!=NULL) {
     uint8_t new_kd[24];
     GWEN_CRYPT_KEY *k;
 
@@ -582,7 +602,7 @@ GWEN_CRYPT_KEY *GWEN_Crypt_KeyDes3K_fromData(GWEN_CRYPT_CRYPTMODE mode, int keyS
     memmove(new_kd+16, new_kd, 8);
     k=GWEN_Crypt_KeySym_fromData(GWEN_Crypt_CryptAlgoId_Des3K, 24,
                                  mode, GCRY_CIPHER_3DES, GCRY_CIPHER_SECURE, new_kd, 24);
-    memset(new_kd, 0, 24);
+    _keySymWipeMem(new_kd, 24);
     return k;
   }
   else
@@ -610,7 +630,7 @@ int GWEN_Crypt_KeyDes3K_toDb(const GWEN_CRYPT_KEY *k, GWEN_DB_NODE *db)
 
 int GWEN_Crypt_KeyDes3K_SetKeyData(GWEN_CRYPT_KEY *k, const uint8_t *kd, uint32_t kl)
 {
-  if (kl==16) {
+  if (kl==16 && kd!=NULL) {
     uint8_t new_kd[24];
     int rv;
 
@@ -618,7 +638,7 @@ int GWEN_Crypt_KeyDes3K_SetKeyData(GWEN_CRYPT_KEY *k, const uint8_t *kd, uint32_
     memmove(new_kd, kd, 16);
     memmove(new_kd+16, new_kd, 8);
     rv=GWEN_Crypt_KeySym_SetKeyData(k, new_kd, 24);
-    memset(new_kd, 0, 24);
+    _keySymWipeMem(new_kd, 24);
     return rv;
   }
   else

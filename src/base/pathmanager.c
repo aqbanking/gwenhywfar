@@ -673,7 +673,7 @@ int GWEN_PathManager_AddPathFromWinReg(const char *callingLib,
   DWORD typ;
   int i;
 
-  snprintf(nbuffer, sizeof(nbuffer), keypath);
+  snprintf(nbuffer, sizeof(nbuffer), "%s", keypath);
 
   /* open the key */
   if (RegOpenKey(HKEY_LOCAL_MACHINE, nbuffer, &hkey)) {

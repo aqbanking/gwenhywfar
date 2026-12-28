@@ -70,6 +70,17 @@ static int GWENHYWFAR_CB _replaceVarsCb(void *cbPtr, const char *name, int index
 static int _writeVarValueToBuffer(GWEN_DB_NODE *db, const char *name, int index, GWEN_BUFFER *dstBuf);
 
 
+static void _dbWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  if (p==NULL)
+    return;
+  while (len--)
+    *p++=0;
+}
+
+
 
 /* ------------------------------------------------------------------------------------------------
  * implementations
@@ -364,6 +375,9 @@ GWEN_DB_NODE *GWEN_DB_Node_dup(const GWEN_DB_NODE *n)
 {
   GWEN_DB_NODE *nn;
 
+  if (n==NULL)
+    return NULL;
+
   switch (n->typ) {
   case GWEN_DB_NodeType_Group:
     DBG_VERBOUS(GWEN_LOGDOMAIN, "Duplicating group \"%s\"",
@@ -396,6 +410,7 @@ GWEN_DB_NODE *GWEN_DB_Node_dup(const GWEN_DB_NODE *n)
   if (nn) {
     const GWEN_DB_NODE *cn;
 
+    nn->nodeFlags=n->nodeFlags;
     cn=GWEN_DB_Node_List_First(n->children);
     while (cn) {
       GWEN_DB_NODE *ncn;
@@ -595,7 +610,11 @@ int GWEN_DB_SetCharValueInNode(GWEN_DB_NODE *n, const char *s)
     return GWEN_ERROR_INVALID;
   }
 
-  GWEN_Memory_dealloc(n->data.dataChar);
+  if (n->data.dataChar) {
+    if (n->nodeFlags & GWEN_DB_NODE_FLAGS_SAFE)
+      _dbWipeMem(n->data.dataChar, strlen(n->data.dataChar));
+    GWEN_Memory_dealloc(n->data.dataChar);
+  }
   n->data.dataChar=GWEN_Memory_strdup(s);
   return 0;
 }
@@ -839,10 +858,16 @@ GWEN_DB_NODE *GWEN_DB_GetNode(GWEN_DB_NODE *n,
                               const char *path,
                               uint32_t flags)
 {
-  return (GWEN_DB_NODE *)GWEN_Path_HandleWithIdx(path,
-                                                 n,
-                                                 flags,
-                                                 GWEN_DB_HandlePath);
+  GWEN_DB_NODE *res;
+
+  res=(GWEN_DB_NODE *)GWEN_Path_HandleWithIdx(path,
+                                              n,
+                                              flags,
+                                              GWEN_DB_HandlePath);
+  if (res && (flags & GWEN_PATH_FLAGS_VARIABLE) &&
+      (res==n || res->typ!=GWEN_DB_NodeType_Var))
+    return NULL;
+  return res;
 }
 
 
@@ -905,7 +930,7 @@ int GWEN_DB_DeleteVar(GWEN_DB_NODE *n,
                      GWEN_PATH_FLAGS_PATHMUSTEXIST |
                      GWEN_PATH_FLAGS_NAMEMUSTEXIST |
                      GWEN_PATH_FLAGS_VARIABLE);
-  if (!nn) {
+  if (!nn || nn==n) {
     DBG_VERBOUS(GWEN_LOGDOMAIN, "Path \"%s\" not found",
                 path);
     return 1;
@@ -927,7 +952,7 @@ int GWEN_DB_DeleteGroup(GWEN_DB_NODE *n,
                      path,
                      GWEN_PATH_FLAGS_PATHMUSTEXIST |
                      GWEN_PATH_FLAGS_NAMEMUSTEXIST);
-  if (!nn) {
+  if (!nn || nn==n) {
     DBG_VERBOUS(GWEN_LOGDOMAIN, "Path \"%s\" not found",
                 path);
     return 1;

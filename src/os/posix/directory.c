@@ -76,6 +76,12 @@ int GWEN_Directory_Open(GWEN_DIRECTORY *d, const char *n)
 {
   assert(d);
 
+  if (n==NULL)
+    return GWEN_ERROR_INVALID;
+  if (d->handle) {
+    closedir(d->handle);
+    d->handle=0;
+  }
   d->handle=opendir(n);
   if (d->handle==0) {
     DBG_INFO(GWEN_LOGDOMAIN, "opendir(%s): %s",
@@ -91,6 +97,8 @@ int GWEN_Directory_Close(GWEN_DIRECTORY *d)
   int rv;
 
   assert(d);
+  if (d->handle==0)
+    return 0;
   rv=closedir(d->handle);
   d->handle=0;
   return rv;

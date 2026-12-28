@@ -89,7 +89,7 @@ void *GWEN_Directory_HandlePathElement(const char *entry,
   withDrive=0;
 
 #ifdef OS_WIN32
-  if (entry && isalpha(*entry)) {
+  if (entry && isalpha((unsigned char)*entry)) {
     int len;
 
     /* append backslash if entry only consists of a drive specification */
@@ -268,7 +268,7 @@ int GWEN_Directory_OsifyPath(const char *path, GWEN_BUFFER *pbuf,
 #ifdef OS_WIN32
   if (transformDriveElement) {
     if (*p=='/')
-      if (isalpha(p[1]))
+      if (isalpha((unsigned char)p[1]))
         if (p[2]=='/' || p[2]==0) {
           GWEN_Buffer_AppendByte(pbuf, p[0]);
           GWEN_Buffer_AppendByte(pbuf, ':');

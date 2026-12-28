@@ -852,7 +852,7 @@ GWEN_DATE *GWEN_Date_GetThisWeekStartFromMonday(const GWEN_DATE *dt)
 GWEN_DATE *GWEN_Date_GetThisWeekStartFromSunday(const GWEN_DATE *dt)
 {
   if (dt)
-    GWEN_Date_fromJulian(dt->julian-GWEN_Date_WeekDay(dt));
+    return GWEN_Date_fromJulian(dt->julian-GWEN_Date_WeekDay(dt));
   return NULL;
 }
 
@@ -905,9 +905,15 @@ GWEN_DATE *GWEN_Date_GetThisMonthEnd(const GWEN_DATE *dt)
 
 GWEN_DATE *GWEN_Date_GetThisQuarterYearStart(const GWEN_DATE *dt)
 {
+  int month;
   int m;
 
-  m=GWEN_Date_GetMonth(dt)>>2;
+  if (dt==NULL)
+    return NULL;
+  month=GWEN_Date_GetMonth(dt);
+  if (month<1 || month>12)
+    return NULL;
+  m=(month-1)/3;
   switch (m) {
   case 0:
     return GWEN_Date_fromGregorian(GWEN_Date_GetYear(dt), 1, 1);
@@ -929,9 +935,15 @@ GWEN_DATE *GWEN_Date_GetThisQuarterYearStart(const GWEN_DATE *dt)
 
 GWEN_DATE *GWEN_Date_GetThisQuarterYearEnd(const GWEN_DATE *dt)
 {
+  int month;
   int m;
 
-  m=GWEN_Date_GetMonth(dt)>>2;
+  if (dt==NULL)
+    return NULL;
+  month=GWEN_Date_GetMonth(dt);
+  if (month<1 || month>12)
+    return NULL;
+  m=(month-1)/3;
   switch (m) {
   case 0:
     return GWEN_Date_fromGregorian(GWEN_Date_GetYear(dt), 3, 31);

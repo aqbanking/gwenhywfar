@@ -673,7 +673,7 @@ int GWEN_Gui_WaitForSockets(GWEN_SOCKET_LIST2 *readSockets,
 
   gui=GWEN_Gui_GetGui();
   if (gui && gui->waitForSocketsFn)
-    return gui->waitForSocketsFn(gui, readSockets, writeSockets, guiid, msecs);
+    return gui->waitForSocketsFn(gui, readSockets, writeSockets, msecs, guiid);
   else {
     uint32_t pid;
     time_t t0;
