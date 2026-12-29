@@ -31,6 +31,9 @@
 #include <gwenhywfar/misc.h>
 #include <gwenhywfar/debug.h>
 
+#include <ctype.h>
+#include <string.h>
+
 
 
 /* ------------------------------------------------------------------------------------------------
@@ -38,6 +41,11 @@
  * ------------------------------------------------------------------------------------------------
  */
 
+#define GWEN_TIMESTAMP_MIN_JULIAN 1721426
+#define GWEN_TIMESTAMP_MAX_JULIAN 5373484
+
+static int _daysInMonth(int month, int year);
+static int _isValidDateTime(int year, int month, int day, int hour, int minute, int second);
 static int _calcJulian(int y, int m, int d);
 static void _writeAsString(GWEN_TIMESTAMP *tstamp);
 static void _setDate(GWEN_TIMESTAMP *tstamp, int year, int month, int day);
@@ -56,6 +64,13 @@ GWEN_TIMESTAMP *GWEN_Timestamp_new(int year, int month, int day,
 				   int hour, int minute, int second)
 {
   GWEN_TIMESTAMP *tstamp=NULL;
+
+  if (!_isValidDateTime(year, month, day, hour, minute, second)) {
+    DBG_INFO(GWEN_LOGDOMAIN,
+             "Bad timestamp values (%04d-%02d-%02d %02d:%02d:%02d)",
+             year, month, day, hour, minute, second);
+    return NULL;
+  }
 
   GWEN_NEW_OBJECT(GWEN_TIMESTAMP, tstamp);
   GWEN_Timestamp_SetDateAndTime(tstamp, year, month, day, hour, minute, second);
@@ -112,6 +127,17 @@ int64_t GWEN_Timestamp_toInt64(const GWEN_TIMESTAMP *tstamp)
 GWEN_TIMESTAMP *GWEN_Timestamp_fromInt64(int64_t i)
 {
   GWEN_TIMESTAMP *tstamp=NULL;
+  int64_t days;
+
+  if (i<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "Negative int64 timestamp");
+    return NULL;
+  }
+  days=i/86400;
+  if (days<GWEN_TIMESTAMP_MIN_JULIAN || days>GWEN_TIMESTAMP_MAX_JULIAN) {
+    DBG_INFO(GWEN_LOGDOMAIN, "int64 timestamp julian day out of range");
+    return NULL;
+  }
 
   GWEN_NEW_OBJECT(GWEN_TIMESTAMP, tstamp);
   _setFromInt64(tstamp, i);
@@ -123,13 +149,24 @@ GWEN_TIMESTAMP *GWEN_Timestamp_fromInt64(int64_t i)
 void _setFromInt64(GWEN_TIMESTAMP *tstamp, int64_t i)
 {
   if (tstamp) {
-    tstamp->second=i%60;
+    int64_t days;
+
+    if (i<0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Negative int64 timestamp");
+      return;
+    }
+    days=i/86400;
+    if (days<GWEN_TIMESTAMP_MIN_JULIAN || days>GWEN_TIMESTAMP_MAX_JULIAN) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "int64 timestamp julian day out of range");
+      return;
+    }
+    tstamp->second=(int)(i%60);
     i/=60;
-    tstamp->minute=i%60;
+    tstamp->minute=(int)(i%60);
     i/=60;
-    tstamp->hour=i%24;
+    tstamp->hour=(int)(i%24);
     i/=24;
-    GWEN_Timestamp_SetJulianDate(tstamp, i);
+    GWEN_Timestamp_SetJulianDate(tstamp, (int)i);
   }
 }
 
@@ -167,13 +204,11 @@ GWEN_TIMESTAMP *GWEN_Timestamp_fromGmTime(time_t ti)
 time_t GWEN_Timestamp_toTimeT(const GWEN_TIMESTAMP *tstamp)
 {
   struct tm ti;
-  struct tm *tp;
   time_t tt;
 
-  tt=time(NULL);
-  tp=localtime(&tt);
-  assert(tp);
-  memmove(&ti, tp, sizeof(ti));
+  if (tstamp==NULL)
+    return (time_t)-1;
+  memset(&ti, 0, sizeof(ti));
 
   ti.tm_sec=tstamp->second;
   ti.tm_min=tstamp->minute;
@@ -182,10 +217,8 @@ time_t GWEN_Timestamp_toTimeT(const GWEN_TIMESTAMP *tstamp)
   ti.tm_year=tstamp->year-1900;
   ti.tm_mon=tstamp->month-1;
   ti.tm_mday=tstamp->day;
-  ti.tm_yday=0;
-  ti.tm_wday=0;
+  ti.tm_isdst=-1;
   tt=mktime(&ti);
-  assert(tt!=(time_t)-1);
   return tt;
 }
 
@@ -233,6 +266,11 @@ void GWEN_Timestamp_SetDate(GWEN_TIMESTAMP *tstamp, int year, int month, int day
 void GWEN_Timestamp_SetJulianDate(GWEN_TIMESTAMP *tstamp, int julian)
 {
   int l, n, i, j;
+
+  if (tstamp==NULL || julian<GWEN_TIMESTAMP_MIN_JULIAN || julian>GWEN_TIMESTAMP_MAX_JULIAN) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Julian date out of valid range (%d)", julian);
+    return;
+  }
 
   l=julian+68569;
   n=(4*l)/146097;
@@ -336,6 +374,49 @@ int GWEN_Timestamp_Compare(const GWEN_TIMESTAMP *tstamp1, const GWEN_TIMESTAMP *
 
 
 
+int _daysInMonth(int month, int year)
+{
+  switch (month) {
+  case 1:
+  case 3:
+  case 5:
+  case 7:
+  case 8:
+  case 10:
+  case 12:
+    return 31;
+  case 4:
+  case 6:
+  case 9:
+  case 11:
+    return 30;
+  case 2:
+    if (((year%4)==0 && (year%100)!=0) || (year%400)==0)
+      return 29;
+    return 28;
+  default:
+    return 0;
+  }
+}
+
+
+
+int _isValidDateTime(int year, int month, int day, int hour, int minute, int second)
+{
+  int maxDay;
+
+  if (year<1 || year>9999 || month<1 || month>12)
+    return 0;
+  maxDay=_daysInMonth(month, year);
+  if (day<1 || day>maxDay)
+    return 0;
+  if (hour<0 || hour>23 || minute<0 || minute>59 || second<0 || second>60)
+    return 0;
+  return 1;
+}
+
+
+
 int _calcJulian(int y, int m, int d)
 {
   return (1461*(y+4800+(m-14)/12))/4+
@@ -414,9 +495,16 @@ GWEN_TIMESTAMP *GWEN_Timestamp_fromString(const char *s)
 {
   if (s && strlen(s)>=14) {
     int year, month, day, hour, min, sec;
+    int k;
     GWEN_TIMESTAMP *result;
     const char *originalPtr;
 
+    for (k=0; k<14; k++) {
+      if (!isdigit((unsigned char)s[k])) {
+        DBG_INFO(GWEN_LOGDOMAIN, "Bad timestamp string [%s]", s);
+        return NULL;
+      }
+    }
     originalPtr=s;
     year=*(s++)-'0';
     year*=10;

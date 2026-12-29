@@ -50,39 +50,83 @@ int GWEN_Gui_ConvertString(const char *text, size_t len, GWEN_BUFFER *tbuf,
     size_t inLeft;
     size_t outLeft;
     size_t done;
-    size_t space;
+
+    if (len>0 && text==NULL) {
+      iconv_close(ic);
+      return GWEN_ERROR_INVALID;
+    }
 
     /* convert */
-    pInbuf=(char *)text;
+    pInbuf=(ICONV_CONST char *)text;
     inLeft=len;
-    outLeft=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf);
-    space=outLeft;
-  retry:
-    pOutbuf=GWEN_Buffer_GetPosPointer(tbuf);
-    done=iconv(ic, &pInbuf, &inLeft, &pOutbuf, &outLeft);
-    GWEN_Buffer_SetPos(tbuf, space-outLeft);
-    GWEN_Buffer_AdjustUsedBytes(tbuf);
-    if (done==(size_t)-1) {
-      if (errno==E2BIG) {
-        uint32_t room;
+    for (;;) {
+      uint32_t avail=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf);
+      uint32_t written;
 
-        room=2*inLeft;
-        if (room<=outLeft)
-          room+=outLeft;
-        GWEN_Buffer_AllocRoom(tbuf, room);
-        /* How much additional room has actually been allocated? */
-        room=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf)-outLeft;
-        outLeft+=room;
-        space+=room;
-        goto retry;
+      if (avail==0) {
+        uint32_t grow;
+
+        grow=(inLeft>0 && inLeft<((uint32_t)-1)/4U)?(uint32_t)(inLeft*4U):256U;
+        if (grow<64U)
+          grow=64U;
+        rv=GWEN_Buffer_AllocRoom(tbuf, grow);
+        if (rv<0) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Cannot allocate room for charset conversion (%d)", rv);
+          break;
+        }
+        avail=GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf);
+        if (avail==0) {
+          rv=GWEN_ERROR_BUFFER_OVERFLOW;
+          break;
+        }
       }
+      outLeft=(size_t)avail;
+      pOutbuf=GWEN_Buffer_GetPosPointer(tbuf);
+      done=iconv(ic, &pInbuf, &inLeft, &pOutbuf, &outLeft);
+      written=avail-(uint32_t)outLeft;
+      if (written>0) {
+        int irv;
 
-      DBG_ERROR(GWEN_LOGDOMAIN, "Error in conversion: %s (%d)",
-                strerror(errno), errno);
-      rv=GWEN_ERROR_GENERIC;
-    }
-    else {
-      DBG_DEBUG(GWEN_LOGDOMAIN, "Conversion done.");
+        irv=GWEN_Buffer_IncrementPos(tbuf, written);
+        if (irv<0) {
+          rv=irv;
+          break;
+        }
+        irv=GWEN_Buffer_AdjustUsedBytes(tbuf);
+        if (irv<0) {
+          rv=irv;
+          break;
+        }
+      }
+      if (done==(size_t)-1) {
+        if (errno==E2BIG) {
+          uint32_t grow;
+
+          grow=(inLeft>0 && inLeft<((uint32_t)-1)/4U)?(uint32_t)(inLeft*4U):256U;
+          if (grow<64U)
+            grow=64U;
+          rv=GWEN_Buffer_AllocRoom(tbuf, grow);
+          if (rv<0) {
+            DBG_ERROR(GWEN_LOGDOMAIN, "Cannot grow buffer for charset conversion (%d)", rv);
+            break;
+          }
+          if (GWEN_Buffer_GetMaxUnsegmentedWrite(tbuf)==0) {
+            rv=GWEN_ERROR_BUFFER_OVERFLOW;
+            break;
+          }
+          continue;
+        }
+
+        DBG_ERROR(GWEN_LOGDOMAIN, "Error in conversion: %s (%d)",
+                  strerror(errno), errno);
+        rv=GWEN_ERROR_GENERIC;
+        break;
+      }
+      else {
+        DBG_DEBUG(GWEN_LOGDOMAIN, "Conversion done.");
+        rv=0;
+        break;
+      }
     }
     iconv_close(ic);
   }

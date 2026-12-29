@@ -141,7 +141,12 @@ GWEN_FSLOCK_RESULT GWEN_FSLock__Lock(GWEN_FSLOCK *fl)
     int linkCount;
     struct stat st;
 
-    fd=open(fl->uniqueLockFilename, O_CREAT|O_TRUNC|O_RDWR, S_IRUSR|S_IWUSR);
+    int openFlags=O_CREAT|O_EXCL|O_RDWR;
+
+#ifdef O_NOFOLLOW
+    openFlags|=O_NOFOLLOW;
+#endif
+    fd=open(fl->uniqueLockFilename, openFlags, S_IRUSR|S_IWUSR);
     if (fd==-1) {
       DBG_ERROR(GWEN_LOGDOMAIN,
                 "Could not open lock file %s for file %s: %s",
@@ -180,7 +185,7 @@ GWEN_FSLOCK_RESULT GWEN_FSLock__Lock(GWEN_FSLOCK *fl)
          * So for NFS file systems we would not reach this point.
          */
         fd=open(fl->baseLockFilename,
-                O_CREAT | O_EXCL | O_TRUNC | O_RDWR,
+                openFlags,
                 S_IRUSR | S_IWUSR);
         if (fd==-1) {
           DBG_INFO(GWEN_LOGDOMAIN, "FS-Lock to %s already in use",
@@ -246,11 +251,13 @@ GWEN_FSLOCK_RESULT GWEN_FSLock_Lock(GWEN_FSLOCK *fl, int timeout, uint32_t gid)
   uint32_t progressId;
   int haveAskedForUnlock=0;
   int isInteractive=1;
+  GWEN_GUI *gui;
 
   t0=GWEN_CurrentTime();
   assert(t0);
 
-  isInteractive=(GWEN_Gui_GetFlags(GWEN_Gui_GetGui()) & GWEN_GUI_FLAGS_NONINTERACTIVE)==0;
+  gui=GWEN_Gui_GetGui();
+  isInteractive=gui ? ((GWEN_Gui_GetFlags(gui) & GWEN_GUI_FLAGS_NONINTERACTIVE)==0) : 0;
   progressId=GWEN_Gui_ProgressStart(GWEN_GUI_PROGRESS_DELAY |
                                     GWEN_GUI_PROGRESS_ALLOW_EMBED |
                                     GWEN_GUI_PROGRESS_SHOW_PROGRESS |
@@ -422,6 +429,7 @@ GWEN_FSLOCK_RESULT GWEN_FSLock_Lock(GWEN_FSLOCK *fl, int timeout, uint32_t gid)
 
 int GWEN_FSLock__UnifyLockFileName(GWEN_BUFFER *nbuf)
 {
+  static unsigned long lockSeq=0;
   char buffer[256];
 
   GWEN_Buffer_AppendString(nbuf, ".");
@@ -436,7 +444,8 @@ int GWEN_FSLock__UnifyLockFileName(GWEN_BUFFER *nbuf)
   GWEN_Buffer_AppendString(nbuf, "-");
 
   buffer[0]=0;
-  snprintf(buffer, sizeof(buffer)-1, "%i", (int)getpid());
+  lockSeq++;
+  snprintf(buffer, sizeof(buffer)-1, "%i-%lu", (int)getpid(), lockSeq);
   buffer[sizeof(buffer)-1]=0;
   GWEN_Buffer_AppendString(nbuf, buffer);
 

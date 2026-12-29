@@ -410,6 +410,58 @@ uint64_t GWEN_Sar_ReadUint64(const uint8_t *p, uint32_t bs)
 
 
 
+#define GWEN_SAR_MAX_HEADER_SIZE  (64U * 1024U * 1024U)
+#define GWEN_SAR_MAX_SYMLINK_SIZE (64U * 1024U)
+
+static int _isSafeArchivePath(const char *path)
+{
+  const char *p;
+
+  if (path==NULL || *path==0)
+    return 0;
+  /* reject absolute paths and Windows drive prefixes */
+  if (path[0]=='/' || path[0]=='\\')
+    return 0;
+  if (((path[0]>='A' && path[0]<='Z') || (path[0]>='a' && path[0]<='z')) && path[1]==':')
+    return 0;
+
+  p=path;
+  while (*p) {
+    const char *segStart;
+    size_t segLen;
+
+    while (*p=='/' || *p=='\\')
+      p++;
+    if (*p==0)
+      break;
+    segStart=p;
+    while (*p && *p!='/' && *p!='\\')
+      p++;
+    segLen=(size_t)(p-segStart);
+    if (segLen==2 && segStart[0]=='.' && segStart[1]=='.')
+      return 0;
+  }
+  return 1;
+}
+
+
+
+static char *_dupTlvString(const uint8_t *p, uint32_t bs)
+{
+  char *s;
+
+  if (p==NULL || bs==0 || bs==(uint32_t)-1)
+    return NULL;
+  s=(char *)malloc((size_t)bs+1);
+  if (s==NULL)
+    return NULL;
+  memcpy(s, p, (size_t)bs);
+  s[bs]=0;
+  return s;
+}
+
+
+
 int GWEN_Sar_TlvToFileHeader(GWEN_BUFFER *mbuf, GWEN_SAR_FILEHEADER *fh)
 {
   while (GWEN_Buffer_GetBytesLeft(mbuf)) {
@@ -421,6 +473,7 @@ int GWEN_Sar_TlvToFileHeader(GWEN_BUFFER *mbuf, GWEN_SAR_FILEHEADER *fh)
       uint32_t bs;
       uint64_t v;
       GWEN_TIME *ti;
+      char *tmpStr;
 
       p=GWEN_TLV_GetTagData(tlv);
       bs=GWEN_TLV_GetTagLength(tlv);
@@ -441,7 +494,11 @@ int GWEN_Sar_TlvToFileHeader(GWEN_BUFFER *mbuf, GWEN_SAR_FILEHEADER *fh)
         break;
 
       case GWEN_SAR_TAG_HEADER_PATH:
-        GWEN_SarFileHeader_SetPath(fh, (const char *)p);
+        tmpStr=_dupTlvString(p, bs);
+        if (tmpStr) {
+          GWEN_SarFileHeader_SetPath(fh, tmpStr);
+          free(tmpStr);
+        }
         break;
 
       case GWEN_SAR_TAG_HEADER_TYPE:
@@ -455,18 +512,30 @@ int GWEN_Sar_TlvToFileHeader(GWEN_BUFFER *mbuf, GWEN_SAR_FILEHEADER *fh)
         break;
 
       case GWEN_SAR_TAG_HEADER_ATIME:
-        ti=GWEN_Time_fromUtcString((const char *) p, "YYYYMMDDhhmmss");
-        GWEN_SarFileHeader_SetAtime(fh, ti);
+        tmpStr=_dupTlvString(p, bs);
+        if (tmpStr) {
+          ti=GWEN_Time_fromUtcString(tmpStr, "YYYYMMDDhhmmss");
+          free(tmpStr);
+          GWEN_SarFileHeader_SetAtime(fh, ti);
+        }
         break;
 
       case GWEN_SAR_TAG_HEADER_MTIME:
-        ti=GWEN_Time_fromUtcString((const char *) p, "YYYYMMDDhhmmss");
-        GWEN_SarFileHeader_SetMtime(fh, ti);
+        tmpStr=_dupTlvString(p, bs);
+        if (tmpStr) {
+          ti=GWEN_Time_fromUtcString(tmpStr, "YYYYMMDDhhmmss");
+          free(tmpStr);
+          GWEN_SarFileHeader_SetMtime(fh, ti);
+        }
         break;
 
       case GWEN_SAR_TAG_HEADER_CTIME:
-        ti=GWEN_Time_fromUtcString((const char *) p, "YYYYMMDDhhmmss");
-        GWEN_SarFileHeader_SetCtime(fh, ti);
+        tmpStr=_dupTlvString(p, bs);
+        if (tmpStr) {
+          ti=GWEN_Time_fromUtcString(tmpStr, "YYYYMMDDhhmmss");
+          free(tmpStr);
+          GWEN_SarFileHeader_SetCtime(fh, ti);
+        }
         break;
 
       case GWEN_SAR_TAG_HEADER_SIZE:
@@ -477,7 +546,7 @@ int GWEN_Sar_TlvToFileHeader(GWEN_BUFFER *mbuf, GWEN_SAR_FILEHEADER *fh)
         DBG_WARN(GWEN_LOGDOMAIN, "Ignoring unknown tag %d", GWEN_TLV_GetTagType(tlv));
         break;
       }
-
+      GWEN_TLV_free(tlv);
     }
     else {
       DBG_ERROR(GWEN_LOGDOMAIN, "No TLV in buffer");
@@ -1070,6 +1139,11 @@ int GWEN_Sar_ScanFile(GWEN_SAR *sr)
         GWEN_Buffer_free(mbuf);
         return GWEN_ERROR_BAD_DATA;
       }
+      if (tagLength!=20) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Invalid hash tag length (%u, expected 20)", (unsigned int)tagLength);
+        GWEN_Buffer_free(mbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
       /* only store position of file data */
       GWEN_SarFileHeader_SetHashPos(lastHeader, startOfTagData);
 
@@ -1161,17 +1235,26 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
       return (int) pos;
     }
 
-    mbuf=GWEN_Buffer_new(0, hsize, 0, 1);
+    if (hsize>GWEN_SAR_MAX_HEADER_SIZE) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "SAR header size exceeds maximum");
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    mbuf=GWEN_Buffer_new(0, (uint32_t)hsize, 0, 1);
+    if (mbuf==NULL) {
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
     rv=GWEN_SyncIo_ReadForced(sr->archiveSio,
                               (uint8_t *) GWEN_Buffer_GetStart(mbuf),
-                              hsize);
+                              (uint32_t)hsize);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(mbuf);
       GWEN_MDigest_free(md);
       return rv;
     }
-    GWEN_Buffer_IncrementPos(mbuf, hsize);
+    GWEN_Buffer_IncrementPos(mbuf, (uint32_t)hsize);
     GWEN_Buffer_AdjustUsedBytes(mbuf);
 
     /* digest TLV */
@@ -1237,7 +1320,7 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
 
         /* read from input */
         rv=GWEN_SyncIo_Read(sr->archiveSio, fbuf, bs);
-        if (rv<0) {
+        if (rv<=0) {
           DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
           GWEN_Gui_ProgressEnd(pid);
           if (!checkOnly) {
@@ -1245,7 +1328,7 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
             GWEN_SyncIo_free(sio);
           }
           GWEN_MDigest_free(md);
-          return rv;
+          return (rv<0)?rv:GWEN_ERROR_EOF;
         }
         bs=rv;
 
@@ -1325,6 +1408,13 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
 
     /* read and check hash */
     mpos=GWEN_SarFileHeader_GetHashPos(fh);
+    if (mpos==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Missing integrity hash for archive entry");
+      GWEN_MDigest_free(md);
+      if (!checkOnly)
+        unlink(fname);
+      return GWEN_ERROR_BAD_DATA;
+    }
     if (mpos) {
       GWEN_BUFFER *mbuf;
 
@@ -1333,6 +1423,8 @@ int GWEN_Sar_ExtractAndDigestFileReg(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
       if (pos<0) {
         DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", (int) pos);
         GWEN_MDigest_free(md);
+        if (!checkOnly)
+          unlink(fname);
         return (int) pos;
       }
 
@@ -1420,17 +1512,26 @@ int GWEN_Sar_ExtractAndDigestFileLink(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *f
       return (int) pos;
     }
 
-    mbuf=GWEN_Buffer_new(0, hsize, 0, 1);
+    if (hsize>GWEN_SAR_MAX_HEADER_SIZE) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "SAR header size exceeds maximum");
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    mbuf=GWEN_Buffer_new(0, (uint32_t)hsize, 0, 1);
+    if (mbuf==NULL) {
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
     rv=GWEN_SyncIo_ReadForced(sr->archiveSio,
                               (uint8_t *) GWEN_Buffer_GetStart(mbuf),
-                              hsize);
+                              (uint32_t)hsize);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(mbuf);
       GWEN_MDigest_free(md);
       return rv;
     }
-    GWEN_Buffer_IncrementPos(mbuf, hsize);
+    GWEN_Buffer_IncrementPos(mbuf, (uint32_t)hsize);
     GWEN_Buffer_AdjustUsedBytes(mbuf);
 
     /* digest header TLV */
@@ -1456,17 +1557,26 @@ int GWEN_Sar_ExtractAndDigestFileLink(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *f
   if (fsize>0) { /* fsize is the size of the file tag data */
     GWEN_BUFFER *mbuf;
 
-    mbuf=GWEN_Buffer_new(0, fsize, 0, 1);
+    if (fsize>GWEN_SAR_MAX_SYMLINK_SIZE) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "SAR symlink target exceeds maximum size");
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_BAD_DATA;
+    }
+    mbuf=GWEN_Buffer_new(0, (uint32_t)fsize, 0, 1);
+    if (mbuf==NULL) {
+      GWEN_MDigest_free(md);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
     rv=GWEN_SyncIo_ReadForced(sr->archiveSio,
                               (uint8_t *) GWEN_Buffer_GetStart(mbuf),
-                              fsize);
+                              (uint32_t)fsize);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(mbuf);
       GWEN_MDigest_free(md);
       return rv;
     }
-    GWEN_Buffer_IncrementPos(mbuf, fsize);
+    GWEN_Buffer_IncrementPos(mbuf, (uint32_t)fsize);
     GWEN_Buffer_AdjustUsedBytes(mbuf);
 
     /* digest TLV */
@@ -1481,6 +1591,13 @@ int GWEN_Sar_ExtractAndDigestFileLink(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *f
     if (!checkOnly) {
       mode_t mode=0;
 
+      if (!_isSafeArchivePath(GWEN_Buffer_GetStart(mbuf))) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unsafe symlink target [%s] in archive",
+                  GWEN_Buffer_GetStart(mbuf));
+        GWEN_Buffer_free(mbuf);
+        GWEN_MDigest_free(md);
+        return GWEN_ERROR_BAD_DATA;
+      }
       if (symlink(GWEN_Buffer_GetStart(mbuf), fname)) {
         DBG_ERROR(GWEN_LOGDOMAIN, "symlink(%s, %s): %d (%s)",
                   GWEN_Buffer_GetStart(mbuf),
@@ -1548,6 +1665,13 @@ int GWEN_Sar_ExtractAndDigestFileLink(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *f
 
   /* read and check hash */
   mpos=GWEN_SarFileHeader_GetHashPos(fh);
+  if (mpos==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing integrity hash for symlink archive entry");
+    GWEN_MDigest_free(md);
+    if (!checkOnly)
+      unlink(fname);
+    return GWEN_ERROR_BAD_DATA;
+  }
   if (mpos) {
     GWEN_BUFFER *mbuf;
 
@@ -1556,6 +1680,8 @@ int GWEN_Sar_ExtractAndDigestFileLink(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *f
     if (pos<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", (int) pos);
       GWEN_MDigest_free(md);
+      if (!checkOnly)
+        unlink(fname);
       return (int) pos;
     }
 
@@ -1632,7 +1758,11 @@ int GWEN_Sar_ExtractAndDigestFileDir(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
 
   hpos=GWEN_SarFileHeader_GetHeaderStartPos(fh);
   hsize=GWEN_SarFileHeader_GetHeaderSize(fh);
-  assert(hsize);
+  if (hsize==0 || hsize>GWEN_SAR_MAX_HEADER_SIZE) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid SAR directory header size");
+    GWEN_MDigest_free(md);
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   /* seek to end of file */
   pos=GWEN_SyncIo_File_Seek(sr->archiveSio, hpos, GWEN_SyncIo_File_Whence_Set);
@@ -1642,17 +1772,21 @@ int GWEN_Sar_ExtractAndDigestFileDir(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
     return (int) pos;
   }
 
-  mbuf=GWEN_Buffer_new(0, hsize, 0, 1);
+  mbuf=GWEN_Buffer_new(0, (uint32_t)hsize, 0, 1);
+  if (mbuf==NULL) {
+    GWEN_MDigest_free(md);
+    return GWEN_ERROR_MEMORY_FULL;
+  }
   rv=GWEN_SyncIo_ReadForced(sr->archiveSio,
                             (uint8_t *) GWEN_Buffer_GetStart(mbuf),
-                            hsize);
+                            (uint32_t)hsize);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     GWEN_Buffer_free(mbuf);
     GWEN_MDigest_free(md);
     return rv;
   }
-  GWEN_Buffer_IncrementPos(mbuf, hsize);
+  GWEN_Buffer_IncrementPos(mbuf, (uint32_t)hsize);
   GWEN_Buffer_AdjustUsedBytes(mbuf);
 
   /* digest TLV */
@@ -1675,6 +1809,11 @@ int GWEN_Sar_ExtractAndDigestFileDir(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
 
   /* read and check hash */
   mpos=GWEN_SarFileHeader_GetHashPos(fh);
+  if (mpos==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing integrity hash for directory archive entry");
+    GWEN_MDigest_free(md);
+    return GWEN_ERROR_BAD_DATA;
+  }
   if (mpos) {
     GWEN_BUFFER *mbuf;
 
@@ -1695,7 +1834,6 @@ int GWEN_Sar_ExtractAndDigestFileDir(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(mbuf);
       GWEN_MDigest_free(md);
-      unlink(fname);
       return rv;
     }
     GWEN_Buffer_IncrementPos(mbuf, 20);
@@ -1707,7 +1845,6 @@ int GWEN_Sar_ExtractAndDigestFileDir(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_Buffer_free(mbuf);
       GWEN_MDigest_free(md);
-      unlink(fname);
       return GWEN_ERROR_BAD_DATA;
     }
 
@@ -1780,6 +1917,19 @@ int GWEN_Sar_ExtractAndDigestFileDir(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh
 int GWEN_Sar_ExtractAndDigestFile(GWEN_SAR *sr, const GWEN_SAR_FILEHEADER *fh, int checkOnly)
 {
   int rv;
+  const char *path;
+
+  if (fh==NULL)
+    return GWEN_ERROR_INVALID;
+  path=GWEN_SarFileHeader_GetPath(fh);
+  if (path==NULL || *path==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing path in archive header");
+    return GWEN_ERROR_BAD_DATA;
+  }
+  if (!checkOnly && !_isSafeArchivePath(path)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Unsafe path in archive: [%s]", path);
+    return GWEN_ERROR_BAD_DATA;
+  }
 
   switch (GWEN_SarFileHeader_GetFileType(fh)) {
   case GWEN_SarFileHeader_FType_File:
@@ -1894,6 +2044,7 @@ int GWEN_Sar__UnpackArchive(const char *inFile, const char *where)
         GWEN_Gui_ProgressEnd(pid);
         GWEN_Sar_CloseArchive(sr, 1);
         GWEN_Sar_free(sr);
+        return rv;
       }
 
       rv=GWEN_Gui_ProgressAdvance(pid, GWEN_GUI_PROGRESS_ONE);
@@ -2010,7 +2161,10 @@ int GWEN_Sar_Sign(GWEN_SAR *sr, GWEN_CRYPTMGR *cm)
       s=GWEN_SarFileHeader_GetPath(fh);
       hpos=GWEN_SarFileHeader_GetHashPos(fh);
       if (hpos==0) {
-        DBG_WARN(GWEN_LOGDOMAIN, "File %s has no valid hash", s?s:"(unnamed)");
+        DBG_ERROR(GWEN_LOGDOMAIN, "File %s has no valid hash, failing archive verification", s?s:"(unnamed)");
+        GWEN_Gui_ProgressEnd(pid);
+        GWEN_MDigest_free(md);
+        return GWEN_ERROR_VERIFY;
       }
       else {
         /* seek to start of hash */
@@ -2188,7 +2342,10 @@ int GWEN_Sar_Verify(GWEN_SAR *sr, GWEN_CRYPTMGR *cm)
       s=GWEN_SarFileHeader_GetPath(fh);
       hpos=GWEN_SarFileHeader_GetHashPos(fh);
       if (hpos==0) {
-        DBG_WARN(GWEN_LOGDOMAIN, "File %s has no valid hash", s?s:"(unnamed)");
+        DBG_ERROR(GWEN_LOGDOMAIN, "File %s has no valid hash, failing archive verification", s?s:"(unnamed)");
+        GWEN_Gui_ProgressEnd(pid);
+        GWEN_MDigest_free(md);
+        return GWEN_ERROR_VERIFY;
       }
       else {
         /* seek to start of hash */

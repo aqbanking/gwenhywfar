@@ -30,6 +30,7 @@
 #include "inetaddr_p.h"
 #include <gwenhywfar/misc.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <assert.h>
 #include <netdb.h>
 #include <string.h>
@@ -286,11 +287,18 @@ int GWEN_InetAddr_SetName(GWEN_INETADDRESS *ia, const char *name)
   case GWEN_AddressFamilyIP: {
     struct sockaddr_in *aptr;
 
+    if (name==NULL)
+      return GWEN_ERROR_INVALID;
     aptr=(struct sockaddr_in *)(ia->address);
     /* try to resolve name */
     he=gethostbyname(name);
     if (!he)
       return GWEN_InetAddr_TranslateHError(h_errno);
+    if (he->h_addr_list==NULL || he->h_addr_list[0]==NULL ||
+        he->h_length<(int)sizeof(struct in_addr)) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid hostent returned for [%s]", name);
+      return GWEN_ERROR_NO_ADDRESS;
+    }
     /* name resolved, store address */
     memcpy(&(aptr->sin_addr),
            he->h_addr_list[0],
@@ -351,8 +359,8 @@ int GWEN_InetAddr_GetAddress(const GWEN_INETADDRESS *ia,
     s=inet_ntoa(aptr->sin_addr);
     assert(s);
     sNameLen=strlen(s);
-    if (sNameLen+1>bsize) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small (%u > %u)", (int) sNameLen+1, bsize);
+    if (bsize==0 || sNameLen>=bsize) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small (%u >= %u)", (unsigned int)sNameLen, bsize);
       return GWEN_ERROR_BUFFER_OVERFLOW;
     }
     strcpy(buffer, s);
@@ -361,18 +369,30 @@ int GWEN_InetAddr_GetAddress(const GWEN_INETADDRESS *ia,
 
   case GWEN_AddressFamilyUnix: {
     struct sockaddr_un *aptr;
-    int i;
+    size_t pathOff;
+    size_t maxLen;
+    const char *nulPos;
+    size_t pathLen;
 
     aptr=(struct sockaddr_un *)(ia->address);
     s=aptr->sun_path;
-    i=ia->size;
-    i-=sizeof(aptr->sun_family);
-    if (i+1>(int)bsize) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small (%u > %u)", (int) i+1, bsize);
+    pathOff=offsetof(struct sockaddr_un, sun_path);
+    if (ia->size<0 || (size_t)ia->size<pathOff) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid unix socket address size (%d)", ia->size);
+      return GWEN_ERROR_BAD_ADDRESS;
+    }
+    maxLen=(size_t)ia->size-pathOff;
+    if (maxLen>sizeof(aptr->sun_path))
+      maxLen=sizeof(aptr->sun_path);
+    nulPos=(const char *)memchr(s, '\0', maxLen);
+    pathLen=nulPos ? (size_t)(nulPos-s) : maxLen;
+    if (bsize==0 || pathLen>=bsize) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small (%u >= %u)", (unsigned int)pathLen, bsize);
       return GWEN_ERROR_BUFFER_OVERFLOW;
     }
-    memmove(buffer, s, i);
-    buffer[i]=0;
+    if (pathLen>0)
+      memmove(buffer, s, pathLen);
+    buffer[pathLen]=0;
     break;
   }
 
@@ -419,12 +439,25 @@ int GWEN_InetAddr_GetName(const GWEN_INETADDRESS *ia,
 
   case GWEN_AddressFamilyUnix: {
     struct sockaddr_un *aptr;
+    size_t pathOff;
+    size_t maxLen;
+    const char *nulPos;
+    size_t pathLen;
 
     aptr=(struct sockaddr_un *)(ia->address);
-    /* simply copy path */
-    if (strlen(aptr->sun_path)+1>bsize)
+    pathOff=offsetof(struct sockaddr_un, sun_path);
+    if (ia->size<0 || (size_t)ia->size<pathOff)
+      return GWEN_ERROR_BAD_ADDRESS;
+    maxLen=(size_t)ia->size-pathOff;
+    if (maxLen>sizeof(aptr->sun_path))
+      maxLen=sizeof(aptr->sun_path);
+    nulPos=(const char *)memchr(aptr->sun_path, '\0', maxLen);
+    pathLen=nulPos ? (size_t)(nulPos-aptr->sun_path) : maxLen;
+    if (bsize==0 || pathLen>=bsize)
       return GWEN_ERROR_BUFFER_OVERFLOW;
-    strcpy(buffer, aptr->sun_path);
+    if (pathLen>0)
+      memmove(buffer, aptr->sun_path, pathLen);
+    buffer[pathLen]=0;
     break;
   }
 

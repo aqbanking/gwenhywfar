@@ -79,19 +79,28 @@ GWEN_TAG16 *GWEN_Tag16_newCopy(unsigned int tagType, unsigned int tagLength, con
 {
   GWEN_TAG16 *tag;
 
+  if ((tagLength>0 && tagData==NULL) || tagLength>((unsigned int)-1)-3U)
+    return NULL;
+
   tag=GWEN_Tag16_new();
+  if (tag==NULL)
+    return NULL;
   tag->tagType=tagType;
   tag->tagLength=tagLength;
   if (tagLength) {
     uint8_t *p;
 
-    p=malloc(tagLength);
+    p=(uint8_t *)malloc(tagLength);
+    if (p==NULL) {
+      GWEN_Tag16_free(tag);
+      return NULL;
+    }
     memmove(p, tagData, tagLength);
     tag->tagData=(const uint8_t*)p;
     tag->dataOwned=1;
   }
 
-  tag->tagSize=tagLength+3;
+  tag->tagSize=tagLength+3U;
   return tag;
 }
 
@@ -142,10 +151,11 @@ const void *GWEN_Tag16_GetTagData(const GWEN_TAG16 *tag)
 
 GWEN_TAG16 *GWEN_Tag16_fromBuffer(GWEN_BUFFER *mbuf, GWEN_UNUSED int isBerTlv)
 {
-
   GWEN_TAG16 *tag;
 
-  tag=GWEN_Tag16_fromBuffer2((const uint8_t*) GWEN_Buffer_GetPosPointer(mbuf), GWEN_Buffer_GetUsedBytes(mbuf), 1);
+  if (mbuf==NULL)
+    return NULL;
+  tag=GWEN_Tag16_fromBuffer2((const uint8_t*) GWEN_Buffer_GetPosPointer(mbuf), GWEN_Buffer_GetBytesLeft(mbuf), 1);
   if (tag)
     GWEN_Buffer_IncrementPos(mbuf, tag->tagSize);
   return tag;
@@ -158,7 +168,7 @@ GWEN_TAG16 *GWEN_Tag16_fromBuffer2(const uint8_t *bufferPtr, uint32_t bufferLen,
   unsigned int tagType;
   unsigned int tagLength;
 
-  if (bufferLen<3) {
+  if (bufferPtr==NULL || bufferLen<3) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Buffer too small to contain a TAG16 object (%d < 3)", bufferLen);
     return NULL;
   }
@@ -180,7 +190,17 @@ GWEN_TAG16 *GWEN_Tag16_fromBuffer2(const uint8_t *bufferPtr, uint32_t bufferLen,
 
 void GWEN_Tag16_WriteStringTagToBuffer(unsigned int tagType, const char *s, GWEN_BUFFER *buf)
 {
-  _writeTagToBuffer(tagType, (const uint8_t*) s, s?(strlen(s)+1):0, buf);
+  if (s) {
+    size_t slen=strlen(s);
+
+    if (slen>=65535U) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "TAG16 string too long (%lu)", (unsigned long)slen);
+      return;
+    }
+    _writeTagToBuffer(tagType, (const uint8_t *)s, (int)(slen+1U), buf);
+  }
+  else
+    _writeTagToBuffer(tagType, NULL, 0, buf);
 }
 
 
@@ -242,7 +262,21 @@ void GWEN_Tag16_DirectlyToBuffer(unsigned int tagType,
                                  int size,
                                  GWEN_BUFFER *buf)
 {
-  _writeTagToBuffer(tagType, (const uint8_t*) p, (size==-1)?strlen(p):size, buf);
+  if (size==-1) {
+    size_t slen;
+
+    if (p==NULL) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "NULL string passed to GWEN_Tag16_DirectlyToBuffer");
+      return;
+    }
+    slen=strlen(p);
+    if (slen>65535U) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "TAG16 payload too long (%lu)", (unsigned long)slen);
+      return;
+    }
+    size=(int)slen;
+  }
+  _writeTagToBuffer(tagType, (const uint8_t *)p, size, buf);
 }
 
 
@@ -400,7 +434,11 @@ void GWEN_Tag16_WriteTagToBuffer(unsigned int tagType, const uint8_t *s, int siz
 
 void _writeTagToBuffer(unsigned int tagType, const uint8_t *p, int size, GWEN_BUFFER *buf)
 {
-  if (GWEN_Buffer_AllocRoom(buf, size+3)==0) {
+  if (buf==NULL || size<0 || size>65535 || (size>0 && p==NULL)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid TAG16 write parameters (size=%d)", size);
+    return;
+  }
+  if (GWEN_Buffer_AllocRoom(buf, (uint32_t)size+3U)==0) {
     uint8_t *posPtr;
 
     posPtr=(uint8_t*) GWEN_Buffer_GetPosPointer(buf);
@@ -408,8 +446,8 @@ void _writeTagToBuffer(unsigned int tagType, const uint8_t *p, int size, GWEN_BU
     *(posPtr++)=size & 0xff;
     *(posPtr++)=(size>>8) & 0xff;
     if (size)
-      memmove(posPtr, p, size);
-    GWEN_Buffer_IncrementPos(buf, size+3);
+      memmove(posPtr, p, (size_t)size);
+    GWEN_Buffer_IncrementPos(buf, (uint32_t)size+3U);
     GWEN_Buffer_AdjustUsedBytes(buf);
   }
   else {
@@ -453,23 +491,32 @@ int GWEN_Tag16_StartTagInBuffer(unsigned int tagType, GWEN_BUFFER *buf)
 
 int GWEN_Tag16_EndTagInBuffer(int startPos, GWEN_BUFFER *buf)
 {
-  int currentPos;
-  int payloadSize;
+  uint32_t currentPos;
+  uint32_t usedBytes;
+  uint32_t payloadSize;
+  uint8_t *posPtr;
 
+  if (buf==NULL || startPos<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid buffer or startPos (%d)", startPos);
+    return GWEN_ERROR_INVALID;
+  }
   currentPos=GWEN_Buffer_GetPos(buf);
-  payloadSize=currentPos-startPos-3;
-  if (payloadSize<0) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Bad size(%d) or startpos(%d)", payloadSize, startPos);
+  usedBytes=GWEN_Buffer_GetUsedBytes(buf);
+  if ((uint32_t)startPos>usedBytes || usedBytes-(uint32_t)startPos<3U ||
+      currentPos<(uint32_t)startPos+3U) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Bad startPos (%d) or currentPos (%u)", startPos, currentPos);
     return GWEN_ERROR_GENERIC;
   }
-  else {
-    uint8_t *posPtr;
-
-    posPtr=(uint8_t*) GWEN_Buffer_GetStart(buf)+startPos+1;
-    *(posPtr++)=payloadSize & 0xff;
-    *(posPtr++)=(payloadSize>>8) & 0xff;
-    return 0;
+  payloadSize=currentPos-(uint32_t)startPos-3U;
+  if (payloadSize>0xffffU) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "TAG16 payload exceeds 16-bit maximum (%u)", payloadSize);
+    return GWEN_ERROR_BUFFER_OVERFLOW;
   }
+
+  posPtr=(uint8_t *)GWEN_Buffer_GetStart(buf)+(uint32_t)startPos+1U;
+  *(posPtr++)=(uint8_t)(payloadSize & 0xffU);
+  *(posPtr++)=(uint8_t)((payloadSize>>8) & 0xffU);
+  return 0;
 }
 
 
