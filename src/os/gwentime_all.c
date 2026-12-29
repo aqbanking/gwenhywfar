@@ -37,6 +37,7 @@
 #include <time.h>
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 
 
@@ -50,6 +51,9 @@ GWEN_LIST_FUNCTIONS(GWEN_TIME_TMPLCHAR, GWEN_TimeTmplChar)
 
 
 static GWEN_TIME *GWEN_Time__fromString(const char *s, const char *tmpl, int inUtc);
+static int GWEN_Time__daysInMonth(int year, int month);
+static int GWEN_Time__isValidDateTime(int year, int month, int day, int hour, int min, int sec);
+static int GWEN_Time__mktimeUtcSafe(int year, int month, int day, int hour, int min, int sec, uint32_t *outSecs);
 
 
 /* ------------------------------------------------------------------------------------------------
@@ -223,8 +227,8 @@ GWEN_TIME *GWEN_Time__fromString(const char *s, const char *tmpl, int inUtc)
   const char *t;
   GWEN_TIME *gwt;
 
-  assert(s);
-  assert(tmpl);
+  if (s==NULL || tmpl==NULL)
+    return 0;
   year=month=day=0;
   hour=min=sec=0;
 
@@ -241,17 +245,21 @@ GWEN_TIME *GWEN_Time__fromString(const char *s, const char *tmpl, int inUtc)
       }
       i=0;
       while (*p) {
-        if (!isdigit((int)*p))
+        if (!isdigit((unsigned char)*p))
           break;
         if (*p==*t)
           break;
+        if (i>(INT_MAX-((*p)-'0'))/10) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Integer overflow parsing time string");
+          return 0;
+        }
         i*=10;
         i+=(*p)-'0';
         p++;
       } /* while */
     }
     else {
-      if (isdigit((int)*p))
+      if (isdigit((unsigned char)*p))
         i=(*p)-'0';
       else
         i=-1;
@@ -266,7 +274,7 @@ GWEN_TIME *GWEN_Time__fromString(const char *s, const char *tmpl, int inUtc)
     else {
       switch (*t) {
       case 'Y':
-        if (i==-1) {
+        if (i==-1 || year>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
@@ -274,7 +282,7 @@ GWEN_TIME *GWEN_Time__fromString(const char *s, const char *tmpl, int inUtc)
         year+=i;
         break;
       case 'M':
-        if (i==-1) {
+        if (i==-1 || month>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
@@ -282,7 +290,7 @@ GWEN_TIME *GWEN_Time__fromString(const char *s, const char *tmpl, int inUtc)
         month+=i;
         break;
       case 'D':
-        if (i==-1) {
+        if (i==-1 || day>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
@@ -290,7 +298,7 @@ GWEN_TIME *GWEN_Time__fromString(const char *s, const char *tmpl, int inUtc)
         day+=i;
         break;
       case 'h':
-        if (i==-1) {
+        if (i==-1 || hour>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
@@ -298,7 +306,7 @@ GWEN_TIME *GWEN_Time__fromString(const char *s, const char *tmpl, int inUtc)
         hour+=i;
         break;
       case 'm':
-        if (i==-1) {
+        if (i==-1 || min>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
@@ -306,7 +314,7 @@ GWEN_TIME *GWEN_Time__fromString(const char *s, const char *tmpl, int inUtc)
         min+=i;
         break;
       case 's':
-        if (i==-1) {
+        if (i==-1 || sec>(INT_MAX-i)/10) {
           DBG_INFO(GWEN_LOGDOMAIN, "here");
           return 0;
         }
@@ -356,6 +364,97 @@ GWEN_TIME *GWEN_Time_fromUtcString(const char *s, const char *tmpl)
 
 
 
+static int GWEN_Time__daysInMonth(int year, int month)
+{
+  static const int monthDays[12]= {
+    31, 28, 31, 30,
+    31, 30, 31, 31,
+    30, 31, 30, 31
+  };
+  int isLeap;
+
+  if (month<0 || month>11)
+    return 0;
+  isLeap=((((year % 4)==0) &&
+           ((year % 100)!=0)) ||
+          ((year % 400)==0));
+  if (isLeap && month==1)
+    return 29;
+  return monthDays[month];
+}
+
+
+
+static int GWEN_Time__isValidDateTime(int year,
+                                      int month,
+                                      int day,
+                                      int hour,
+                                      int min,
+                                      int sec)
+{
+  int maxDay;
+
+  if (year<1970 || year>2106)
+    return 0;
+  if (month<0 || month>11)
+    return 0;
+  maxDay=GWEN_Time__daysInMonth(year, month);
+  if (day<1 || day>maxDay)
+    return 0;
+  if (hour<0 || hour>23)
+    return 0;
+  if (min<0 || min>59)
+    return 0;
+  if (sec<0 || sec>60)
+    return 0;
+  return 1;
+}
+
+
+
+static int GWEN_Time__mktimeUtcSafe(int year,
+                                    int month,
+                                    int day,
+                                    int hour,
+                                    int min,
+                                    int sec,
+                                    uint32_t *outSecs)
+{
+  uint32_t totalDays;
+  uint32_t secOfDay;
+  uint32_t maxDays;
+  int i;
+
+  if (!GWEN_Time__isValidDateTime(year, month, day, hour, min, sec))
+    return -1;
+
+  totalDays=(uint32_t)(year-1970)*365u;
+  for (i=1970; i<year; i++) {
+    if ((((i % 4)==0) &&
+         ((i % 100)!=0)) ||
+        ((i % 400)==0))
+      totalDays++;
+  }
+
+  for (i=0; i<month; i++)
+    totalDays+=(uint32_t)GWEN_Time__daysInMonth(year, i);
+
+  totalDays+=(uint32_t)(day-1);
+  secOfDay=((uint32_t)hour*3600u)+((uint32_t)min*60u)+(uint32_t)sec;
+
+  maxDays=0xffffffffu/86400u;
+  if (totalDays>maxDays)
+    return -1;
+  if (totalDays==maxDays && secOfDay>(0xffffffffu-(totalDays*86400u)))
+    return -1;
+
+  if (outSecs)
+    *outSecs=(totalDays*86400u)+secOfDay;
+  return 0;
+}
+
+
+
 GWEN_TIME *GWEN_Time_new(int year,
                          int month,
                          int day,
@@ -366,32 +465,47 @@ GWEN_TIME *GWEN_Time_new(int year,
 {
   uint32_t s;
 
-  if (inUtc)
-    s=GWEN_Time__mktimeUtc(year, month, day, hour, min, sec);
+  if (!inUtc && year>=0 && year<100) {
+    if (year<72)
+      year+=2000;
+    else
+      year+=1900;
+  }
+
+  if (!GWEN_Time__isValidDateTime(year, month, day, hour, min, sec)) {
+    DBG_ERROR(GWEN_LOGDOMAIN,
+              "Invalid date/time: %04d/%02d/%02d %02d:%02d:%02d",
+              year, month+1, day, hour, min, sec);
+    return NULL;
+  }
+
+  if (inUtc) {
+    if (GWEN_Time__mktimeUtcSafe(year, month, day, hour, min, sec, &s)<0) {
+      DBG_ERROR(GWEN_LOGDOMAIN,
+                "UTC date/time out of range: %04d/%02d/%02d %02d:%02d:%02d",
+                year, month+1, day, hour, min, sec);
+      return NULL;
+    }
+  }
   else {
     struct tm ti;
-    struct tm *tp;
     time_t tt;
 
-    tt=time(0);
-    tp=localtime(&tt);
-    assert(tp);
-    memmove(&ti, tp, sizeof(ti));
+    memset(&ti, 0, sizeof(ti));
     ti.tm_sec=sec;
     ti.tm_min=min;
     ti.tm_hour=hour;
-    if (year<100) {
-      if (year<72)
-        year+=2000;
-      year+=1900;
-    }
     ti.tm_year=year-1900;
     ti.tm_mon=month;
     ti.tm_mday=day;
-    ti.tm_yday=0;
-    ti.tm_wday=0;
+    ti.tm_isdst=-1;
     tt=mktime(&ti);
-    assert(tt!=(time_t)-1);
+    if (tt==(time_t)-1 || tt<0 || (double)tt>4294967295.0) {
+      DBG_ERROR(GWEN_LOGDOMAIN,
+                "Invalid local date/time: %04d/%02d/%02d %02d:%02d:%02d",
+                year, month+1, day, hour, min, sec);
+      return NULL;
+    }
     s=(uint32_t)tt;
   }
   return GWEN_Time_fromSeconds(s);
@@ -406,41 +520,10 @@ uint32_t GWEN_Time__mktimeUtc(int year,
                               int min,
                               int sec)
 {
-  uint32_t result;
-  int i;
-  int isLeap;
-  const uint32_t hoursecs=60*60;
-  const uint32_t daysecs=24*hoursecs;
-  const uint32_t yearsecs=365*daysecs;
-  const uint32_t monthDays[12]= {
-    31, 28, 31, 30,
-    31, 30, 31, 31,
-    30, 31, 30, 31
-  };
+  uint32_t result=0;
 
-  result=(year-1970)*yearsecs;
-
-  for (i=1970; i<year; i++)
-    if ((((i % 4)==0) &&
-         ((i % 100)!=0)) ||
-        ((i % 400)==0))
-      result+=daysecs;
-
-  isLeap=((((year % 4)==0) &&
-           ((year % 100)!=0)) ||
-          ((year % 400)==0));
-
-  for (i=0; i<month; i++)
-    if (isLeap && i==1)
-      result+=29*daysecs;
-    else
-      result+=monthDays[i]*daysecs;
-
-  result+=(day-1)*daysecs;
-  result+=(hour*hoursecs);
-  result+=min*60;
-  result+=sec;
-
+  if (GWEN_Time__mktimeUtcSafe(year, month, day, hour, min, sec, &result)<0)
+    return 0;
   return result;
 }
 

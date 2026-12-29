@@ -680,6 +680,11 @@ int GWEN_XML__ReadData(GWEN_XML_CONTEXT *ctx,
     }
 
     uc=(unsigned char) chr;
+    if (uc==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML data");
+      GWEN_Buffer_free(dbuf);
+      return GWEN_ERROR_BAD_DATA;
+    }
     if (uc=='<')
       break;
     fb->bufferReadPos++;
@@ -692,8 +697,17 @@ int GWEN_XML__ReadData(GWEN_XML_CONTEXT *ctx,
     char *s;
 
     len=GWEN_Buffer_GetUsedBytes(dbuf);
-    s=strdup(GWEN_Buffer_GetStart(dbuf));
-    assert(s);
+    if (len==(uint32_t)-1) {
+      GWEN_Buffer_free(dbuf);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
+    s=(char *)malloc((size_t)len+1);
+    if (s==NULL) {
+      GWEN_Buffer_free(dbuf);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
+    memcpy(s, GWEN_Buffer_GetStart(dbuf), (size_t)len);
+    s[len]=0;
     GWEN_Buffer_Reset(dbuf);
     rv=GWEN_Text_ConvertCharset(GWEN_XmlCtx_GetEncoding(ctx), "UTF-8",
                                 s, len, dbuf);
@@ -734,6 +748,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
       return chr;
     }
     uc=(unsigned char) chr;
+    if (uc==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML tag");
+      return GWEN_ERROR_BAD_DATA;
+    }
     if (uc>32)
       break;
   }
@@ -747,6 +765,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
         return chr;
       }
       uc=(unsigned char) chr;
+      if (uc==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML end tag");
+        return GWEN_ERROR_BAD_DATA;
+      }
       if (uc=='>' || uc<33)
         break;
 
@@ -765,6 +787,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
           return chr;
         }
         uc=(unsigned char) chr;
+        if (uc==0) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte after XML end tag");
+          return GWEN_ERROR_BAD_DATA;
+        }
         if (uc>32)
           break;
       }
@@ -791,6 +817,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
       return chr;
     }
     uc=(unsigned char) chr;
+    if (uc==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML declaration");
+      return GWEN_ERROR_BAD_DATA;
+    }
     if (uc=='-') {
       fb->bufferReadPos++;
       GWEN_FASTBUFFER_PEEKBYTE(fb, chr);
@@ -798,6 +828,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
         return chr;
       }
       uc=(unsigned char) chr;
+      if (uc==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML declaration");
+        return GWEN_ERROR_BAD_DATA;
+      }
       if (uc=='-') {
         GWEN_BUFFER *cbuf;
 
@@ -811,6 +845,11 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
             return chr;
           }
           uc=(unsigned char) chr;
+          if (uc==0) {
+            DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML comment");
+            GWEN_Buffer_free(cbuf);
+            return GWEN_ERROR_BAD_DATA;
+          }
           GWEN_Buffer_AppendByte(cbuf, uc);
           if (GWEN_Buffer_GetUsedBytes(cbuf)>2) {
             char *p;
@@ -822,8 +861,18 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
 
               *p=0;
               len=GWEN_Buffer_GetUsedBytes(cbuf)-3;
-              p=strdup(GWEN_Buffer_GetStart(cbuf));
-              assert(p);
+              if (len==(uint32_t)-1) {
+                GWEN_Buffer_free(cbuf);
+                return GWEN_ERROR_MEMORY_FULL;
+              }
+              p=(char *)malloc((size_t)len+1);
+              if (p==NULL) {
+                GWEN_Buffer_free(cbuf);
+                return GWEN_ERROR_MEMORY_FULL;
+              }
+              if (len>0)
+                memcpy(p, GWEN_Buffer_GetStart(cbuf), (size_t)len);
+              p[len]=0;
               GWEN_Buffer_Reset(cbuf);
               rv=GWEN_Text_ConvertCharset(GWEN_XmlCtx_GetEncoding(ctx), "UTF-8",
                                           p, len, cbuf);
@@ -865,6 +914,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
           return chr;
         }
         uc=(unsigned char) chr;
+        if (uc==0) {
+          DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML tag name");
+          return GWEN_ERROR_BAD_DATA;
+        }
         if (uc=='>') {
           fb->bufferReadPos++;
           break;
@@ -885,6 +938,10 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
     }
 
     uc=(unsigned char) chr;
+    if (uc==0) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML tag name");
+      return GWEN_ERROR_BAD_DATA;
+    }
   }
 
   /* tag started */
@@ -939,6 +996,11 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
         return chr;
       }
       uc=(unsigned char) chr;
+      if (uc==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML tag attributes");
+        GWEN_Buffer_free(nbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
       if (uc>32)
         break;
     }
@@ -955,6 +1017,11 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
         return chr;
       }
       uc=(unsigned char) chr;
+      if (uc==0) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML attribute name");
+        GWEN_Buffer_free(nbuf);
+        return GWEN_ERROR_BAD_DATA;
+      }
     }
 
     if (GWEN_Buffer_GetUsedBytes(nbuf)) {
@@ -967,10 +1034,17 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
         for (;;) {
           GWEN_FASTBUFFER_READBYTE(fb, chr);
           if (chr<0) {
+            GWEN_Buffer_free(vbuf);
             GWEN_Buffer_free(nbuf);
             return chr;
           }
           uc=(unsigned char) chr;
+          if (uc==0) {
+            DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected NUL byte in XML attribute value");
+            GWEN_Buffer_free(vbuf);
+            GWEN_Buffer_free(nbuf);
+            return GWEN_ERROR_BAD_DATA;
+          }
           if (uc=='"') {
             if (inQuote) {
               inQuote=0;
@@ -1025,7 +1099,19 @@ int GWEN_XML__ReadTag(GWEN_XML_CONTEXT *ctx,
         else {
           char *s;
 
-          s=strdup(GWEN_Buffer_GetStart(vbuf));
+          if (len==(uint32_t)-1) {
+            GWEN_Buffer_free(vbuf);
+            GWEN_Buffer_free(nbuf);
+            return GWEN_ERROR_MEMORY_FULL;
+          }
+          s=(char *)malloc((size_t)len+1);
+          if (s==NULL) {
+            GWEN_Buffer_free(vbuf);
+            GWEN_Buffer_free(nbuf);
+            return GWEN_ERROR_MEMORY_FULL;
+          }
+          memcpy(s, GWEN_Buffer_GetStart(vbuf), (size_t)len);
+          s[len]=0;
           GWEN_Buffer_Reset(vbuf);
           rv=GWEN_Text_ConvertCharset(GWEN_XmlCtx_GetEncoding(ctx), "UTF-8",
                                       s, len, vbuf);
@@ -1265,18 +1351,30 @@ int GWEN_XMLContext_ReadFromFile(GWEN_XML_CONTEXT *ctx, const char *fname)
 
 int GWEN_XMLContext_ReadFromString(GWEN_XML_CONTEXT *ctx, const char *text)
 {
+  if (ctx==NULL)
+    return GWEN_ERROR_INVALID;
   if (text && *text) {
     GWEN_SYNCIO *sio;
     int rv;
     GWEN_BUFFER *tbuf;
-    int i;
+    size_t len;
 
-    i=strlen(text)+1;
-    tbuf=GWEN_Buffer_new((char *)text, i, i, 0);
+    len=strlen(text);
+    if (len>(size_t)((uint32_t)-1)) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "XML string too large");
+      return GWEN_ERROR_BUFFER_OVERFLOW;
+    }
+    tbuf=GWEN_Buffer_new((char *)text, (uint32_t)len, (uint32_t)len, 0);
+    if (tbuf==NULL)
+      return GWEN_ERROR_MEMORY_FULL;
     /* static buffer, don't resize */
     GWEN_Buffer_SubMode(tbuf, GWEN_BUFFER_MODE_DYNAMIC);
     GWEN_Buffer_AddMode(tbuf, GWEN_BUFFER_MODE_READONLY);
     sio=GWEN_SyncIo_Memory_new(tbuf, 0);
+    if (sio==NULL) {
+      GWEN_Buffer_free(tbuf);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
 
     rv=GWEN_XML__ReadAllFromIo(ctx, sio);
     if (rv<0) {
@@ -1365,14 +1463,36 @@ GWEN_XMLNODE *GWEN_XMLNode_fromString(const char *s, int len, uint32_t flags)
   int rv;
   GWEN_BUFFER *tbuf;
 
-  tbuf=GWEN_Buffer_new((char *)s, len, len, 0);
+  if (s==NULL || len<0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid XML string or length");
+    return NULL;
+  }
+
+  tbuf=GWEN_Buffer_new((char *)s, (uint32_t)len, (uint32_t)len, 0);
+  if (tbuf==NULL)
+    return NULL;
   /* static buffer, don't resize */
   GWEN_Buffer_SubMode(tbuf, GWEN_BUFFER_MODE_DYNAMIC);
   GWEN_Buffer_AddMode(tbuf, GWEN_BUFFER_MODE_READONLY);
   sio=GWEN_SyncIo_Memory_new(tbuf, 0);
+  if (sio==NULL) {
+    GWEN_Buffer_free(tbuf);
+    return NULL;
+  }
 
   n=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, "doc");
+  if (n==NULL) {
+    GWEN_SyncIo_free(sio);
+    GWEN_Buffer_free(tbuf);
+    return NULL;
+  }
   ctx=GWEN_XmlCtxStore_new(n, flags);
+  if (ctx==NULL) {
+    GWEN_XMLNode_free(n);
+    GWEN_SyncIo_free(sio);
+    GWEN_Buffer_free(tbuf);
+    return NULL;
+  }
   rv=GWEN_XML__ReadAllFromIo(ctx, sio);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);

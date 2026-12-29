@@ -39,6 +39,8 @@
 #include <string.h>
 #include <ctype.h>
 
+#define GWEN_XMLCTX_MAX_DEPTH 256
+
 
 
 GWEN_INHERIT_FUNCTIONS(GWEN_XML_CONTEXT)
@@ -407,13 +409,17 @@ int GWEN_XmlCtxStore_StartTag(GWEN_XML_CONTEXT *ctx, const char *tagName)
   GWEN_XMLNODE *currNode;
   GWEN_XMLNODE *newNode;
 
+  if (tagName==NULL)
+    return GWEN_ERROR_INVALID;
+
   currNode=GWEN_XmlCtx_GetCurrentNode(ctx);
   if (currNode==NULL)
     return GWEN_ERROR_INVALID;
 
   if (*tagName=='?' && (GWEN_XmlCtx_GetFlags(ctx) & GWEN_XML_FLAGS_HANDLE_HEADERS)) {
     newNode=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, tagName);
-    assert(newNode);
+    if (newNode==NULL)
+      return GWEN_ERROR_MEMORY_FULL;
     DBG_VERBOUS(GWEN_LOGDOMAIN, "Adding header [%s] to [%s]",
                 GWEN_XMLNode_GetData(newNode),
                 GWEN_XMLNode_GetData(currNode));
@@ -422,7 +428,8 @@ int GWEN_XmlCtxStore_StartTag(GWEN_XML_CONTEXT *ctx, const char *tagName)
   }
   else if (strcasecmp(tagName, "!DOCTYPE")==0) {
     newNode=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, tagName);
-    assert(newNode);
+    if (newNode==NULL)
+      return GWEN_ERROR_MEMORY_FULL;
     DBG_VERBOUS(GWEN_LOGDOMAIN, "Adding header [%s] to [%s]",
                 GWEN_XMLNode_GetData(newNode),
                 GWEN_XMLNode_GetData(currNode));
@@ -467,8 +474,13 @@ int GWEN_XmlCtxStore_StartTag(GWEN_XML_CONTEXT *ctx, const char *tagName)
     GWEN_XmlCtx_IncFinishedElement(ctx);
   }
   else {
+    if (GWEN_XmlCtx_GetDepth(ctx)>=GWEN_XMLCTX_MAX_DEPTH) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "XML nesting depth exceeds maximum (%d)", GWEN_XMLCTX_MAX_DEPTH);
+      return GWEN_ERROR_BAD_DATA;
+    }
     newNode=GWEN_XMLNode_new(GWEN_XMLNodeTypeTag, tagName);
-    assert(newNode);
+    if (newNode==NULL)
+      return GWEN_ERROR_MEMORY_FULL;
     GWEN_XMLNode_AddChild(currNode, newNode);
     GWEN_XmlCtx_SetCurrentNode(ctx, newNode);
     GWEN_XmlCtx_IncDepth(ctx);
@@ -489,12 +501,15 @@ GWEN_XMLNODE *_findTagForClosingTagAndcloseAndMoveSubTags(GWEN_XML_CONTEXT *ctx,
   if (GWEN_XmlCtx_GetFlags(ctx) & GWEN_XML_FLAGS_SGML)
     _moveSubTagsUpOneLevel(currNode);
 
+  if (tagName==NULL)
+    return NULL;
+
   while ((newNode=GWEN_XMLNode_GetParent(newNode))) {
     const char *s;
 
     GWEN_XmlCtx_DecDepth(ctx);
     s=GWEN_XMLNode_GetData(newNode);
-    if (strcasecmp(s, tagName)==0)
+    if (s && strcasecmp(s, tagName)==0)
       break;
     if (GWEN_XmlCtx_GetFlags(ctx) & GWEN_XML_FLAGS_SGML)
       _moveSubTagsUpOneLevel(newNode);
@@ -652,7 +667,10 @@ int GWEN_XmlCtxStore_AddData(GWEN_XML_CONTEXT *ctx, const char *data)
     GWEN_XMLNODE *newNode;
 
     newNode=GWEN_XMLNode_new(GWEN_XMLNodeTypeData, GWEN_Buffer_GetStart(buf));
-    assert(newNode);
+    if (newNode==NULL) {
+      GWEN_Buffer_free(buf);
+      return GWEN_ERROR_MEMORY_FULL;
+    }
     GWEN_XMLNode_AddChild(currNode, newNode);
     DBG_VERBOUS(GWEN_LOGDOMAIN, "Setting this data: [%s]", GWEN_Buffer_GetStart(buf));
   }
@@ -676,11 +694,19 @@ int GWEN_XmlCtxStore_AddAttr(GWEN_XML_CONTEXT *ctx,
 {
   GWEN_XMLNODE *currNode;
 
+  if (attrName==NULL || *attrName==0)
+    return GWEN_ERROR_INVALID;
+
   currNode=GWEN_XmlCtx_GetCurrentHeader(ctx);
   if (currNode) {
-    if ((strcmp(GWEN_XMLNode_GetData(currNode), "?xml")==0)
-        && (strcmp(attrName, "encoding")==0)) {
-      if (strcasecmp(attrData, "UTF-8")==0)
+    const char *nodeData;
+
+    if (attrData==NULL)
+      attrData="";
+    nodeData=GWEN_XMLNode_GetData(currNode);
+    if (nodeData && (strcmp(nodeData, "?xml")==0)
+        && attrName && (strcmp(attrName, "encoding")==0)) {
+      if (*attrData==0 || strcasecmp(attrData, "UTF-8")==0)
         GWEN_XmlCtx_SetEncoding(ctx, NULL);
       else
         GWEN_XmlCtx_SetEncoding(ctx, attrData);
