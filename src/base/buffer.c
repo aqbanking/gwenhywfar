@@ -111,21 +111,23 @@ GWEN_BUFFER *GWEN_Buffer_dup(GWEN_BUFFER *bf)
   newbf->_refCount=1;
 
   if (bf->realPtr && bf->realBufferSize) {
-    newbf->realPtr=(char *)GWEN_Memory_malloc((bf->realBufferSize)?(bf->realBufferSize+1):0);
+    if (bf->realBufferSize==((uint32_t)-1) || bf->bytesUsed>bf->bufferSize) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid buffer size in dup");
+      GWEN_FREE_OBJECT(newbf);
+      return NULL;
+    }
+    newbf->realPtr=(char *)GWEN_Memory_malloc(bf->realBufferSize+1);
+    if (newbf->realPtr==NULL) {
+      GWEN_FREE_OBJECT(newbf);
+      return NULL;
+    }
     newbf->ptr=newbf->realPtr+(bf->ptr-bf->realPtr);
     newbf->realBufferSize=bf->realBufferSize;
     newbf->bufferSize=bf->bufferSize;
     newbf->bytesUsed=bf->bytesUsed;
-    if (newbf->bytesUsed) {
-      unsigned int toCopy;
-
-      toCopy=bf->bytesUsed+1;
-      if (toCopy>(newbf->bufferSize)) {
-        fprintf(stderr, "Panic: Too many bytes in buffer");
-        abort();
-      }
-      memmove(newbf->ptr, bf->ptr, toCopy);
-    }
+    if (newbf->bytesUsed)
+      memmove(newbf->ptr, bf->ptr, bf->bytesUsed);
+    newbf->ptr[newbf->bytesUsed]=0;
     newbf->pos=bf->pos;
   }
   newbf->flags=bf->flags | GWEN_BUFFER_FLAGS_OWNED;
@@ -458,11 +460,11 @@ int GWEN_Buffer_IncrementPos(GWEN_BUFFER *bf, uint32_t i)
 {
   assert(bf);
 
-  if (i+bf->pos>=bf->bufferSize) {
-    DBG_DEBUG(GWEN_LOGDOMAIN,
-              "Position %d outside buffer boundaries (%d bytes)\n"
-              "Incrementing anyway",
-              i+bf->pos, bf->bufferSize);
+  if (i>bf->bufferSize || bf->pos>bf->bufferSize-i) {
+    DBG_ERROR(GWEN_LOGDOMAIN,
+              "Position outside buffer boundaries (%u + %u > %u bytes)",
+              (unsigned int)bf->pos, (unsigned int)i, (unsigned int)bf->bufferSize);
+    return GWEN_ERROR_BUFFER_OVERFLOW;
   }
 
   bf->pos+=i;
@@ -563,7 +565,11 @@ void GWEN_Buffer_OverwriteContent(GWEN_BUFFER *bf, int c)
 {
   assert(bf);
   if (bf->realPtr && bf->realBufferSize) {
-    memset(bf->realPtr, c, bf->realBufferSize);
+    volatile unsigned char *p=(volatile unsigned char *)bf->realPtr;
+    uint32_t i;
+
+    for (i=0; i<bf->realBufferSize; i++)
+      p[i]=(unsigned char)c;
   }
 }
 
@@ -661,7 +667,8 @@ void GWEN_Buffer_Reset(GWEN_BUFFER *bf)
   assert(bf);
   bf->pos=0;
   bf->bytesUsed=0;
-  bf->ptr[0]=0;
+  if (bf->ptr && bf->bufferSize>0)
+    bf->ptr[0]=0;
 }
 
 
@@ -685,8 +692,8 @@ int GWEN_Buffer_ReadBytes(GWEN_BUFFER *bf, char *buffer, uint32_t *size)
   pdst=buffer;
 
   while (i<*size) {
-    int j;
-    int srcLeft;
+    uint32_t j;
+    uint32_t srcLeft;
 
     if (bf->pos>=bf->bytesUsed)
       break;
@@ -697,7 +704,7 @@ int GWEN_Buffer_ReadBytes(GWEN_BUFFER *bf, char *buffer, uint32_t *size)
     j=(*size)-i;
     if (j>srcLeft)
       j=srcLeft;
-    DBG_VERBOUS(GWEN_LOGDOMAIN, "Copying %d bytes", j);
+    DBG_VERBOUS(GWEN_LOGDOMAIN, "Copying %u bytes", (unsigned int)j);
     memmove(pdst, bf->ptr + bf->pos, j);
     pdst+=j;
     i+=j;
@@ -1140,26 +1147,43 @@ int GWEN_Buffer_KeepTextBetweenStrings(GWEN_BUFFER *bf,
 {
   const char *ptr;
 
+  if (bf==NULL || bf->ptr==NULL || openingString==NULL || closingString==NULL)
+    return GWEN_ERROR_INVALID;
+
   ptr=GWEN_Text_StrCaseStr(bf->ptr, openingString);
   if (ptr) {
-    int startPos=-1;
-    int endPos=-1;
+    uint32_t startPos;
+    uint32_t endPos=0;
+    int hasEnd=0;
+    size_t openLen;
+    size_t closeLen;
 
-    startPos=(ptr-bf->ptr);
+    openLen=strlen(openingString);
+    closeLen=strlen(closingString);
+    startPos=(uint32_t)(ptr-bf->ptr);
     if (onlyBetween)
-      startPos+=strlen(openingString);
-    ptr+=strlen(openingString);
+      startPos+=(uint32_t)openLen;
+    ptr+=openLen;
     ptr=GWEN_Text_StrCaseStr(ptr, closingString);
     if (ptr) {
-      endPos=(ptr-bf->ptr);
+      endPos=(uint32_t)(ptr-bf->ptr);
       if (!onlyBetween)
-        endPos+=strlen(closingString);
+        endPos+=(uint32_t)closeLen;
+      hasEnd=1;
     }
 
-    if (endPos!=-1)
-      GWEN_Buffer_Crop(bf, startPos, (endPos-startPos));
+    if (startPos>bf->bytesUsed)
+      startPos=bf->bytesUsed;
+    if (hasEnd) {
+      if (endPos>bf->bytesUsed)
+        endPos=bf->bytesUsed;
+      if (endPos>=startPos)
+        GWEN_Buffer_Crop(bf, startPos, endPos-startPos);
+      else
+        GWEN_Buffer_Crop(bf, startPos, 0);
+    }
     else
-      GWEN_Buffer_Crop(bf, startPos, (bf->bytesUsed-startPos)+1);
+      GWEN_Buffer_Crop(bf, startPos, bf->bytesUsed-startPos);
     return 0;
   }
   return GWEN_ERROR_NOT_FOUND;

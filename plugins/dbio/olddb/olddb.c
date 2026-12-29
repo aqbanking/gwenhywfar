@@ -99,8 +99,9 @@ GWEN_DB_NODE *GWEN_DBIO_OldDb__ParseLine(GWEN_DB_NODE *root,
       *p=*s;
       p++;
       s++;
+      i--;
     } /* while */
-    if (!i) {
+    if (!i && *s!=']') {
       DBG_ERROR(0, "Groupname is too long (limit is %" PRI_SIZET " chars)",
                 sizeof(name)-1);
       return 0;
@@ -323,6 +324,7 @@ int GWEN_DBIO_OldDb_Import(GWEN_UNUSED GWEN_DBIO *dbio,
       }
       else {
         DBG_ERROR_ERR(0, gerr);
+        GWEN_FastBuffer_free(fb);
         return gerr;
       }
     }

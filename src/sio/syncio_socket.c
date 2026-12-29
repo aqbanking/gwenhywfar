@@ -40,6 +40,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 
 
@@ -342,8 +343,12 @@ int GWENHYWFAR_CB GWEN_SyncIo_Socket_Read(GWEN_SYNCIO *sio,
       }
     }
   }
+  else if (rv<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    return rv;
+  }
 
-  i=size;
+  i=(size>(uint32_t)INT_MAX)?INT_MAX:(int)size;
   rv=GWEN_Socket_Read(xio->socket, (char *) buffer, &i);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
@@ -407,8 +412,12 @@ int GWENHYWFAR_CB GWEN_SyncIo_Socket_Write(GWEN_SYNCIO *sio,
     }
     GWEN_Socket_List2_free(sl);
   }
+  else if (rv<0) {
+    DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
+    return rv;
+  }
 
-  i=size;
+  i=(size>(uint32_t)INT_MAX)?INT_MAX:(int)size;
   rv=GWEN_Socket_Write(xio->socket, (const char *) buffer, &i);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);

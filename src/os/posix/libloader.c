@@ -43,6 +43,29 @@
 #endif
 
 
+static int _isSafeLibName(const char *s)
+{
+  const unsigned char *p;
+
+  if (s==NULL || *s==0 || *s=='.')
+    return 0;
+
+  p=(const unsigned char *)s;
+  while (*p) {
+    if (!((*p>='A' && *p<='Z') ||
+          (*p>='a' && *p<='z') ||
+          (*p>='0' && *p<='9') ||
+          *p=='_' || *p=='-' || *p=='.'))
+      return 0;
+    if (*p=='.' && p[1]=='.')
+      return 0;
+    p++;
+  }
+
+  return 1;
+}
+
+
 
 int GWEN_LibLoader_ModuleInit(void)
 {
@@ -104,24 +127,26 @@ int GWEN_LibLoader_LoadLibrary(GWEN_LIBLOADER *h,
     free(currentLocale);
 #endif
 
-    DBG_INFO(GWEN_LOGDOMAIN, "dlopen(%s): %s", name, errorstring);
-    if (strstr(errorstring, "No such file")) {
-      if (strstr(errorstring, name)) {
-        return GWEN_ERROR_NOT_FOUND;
+    DBG_INFO(GWEN_LOGDOMAIN, "dlopen(%s): %s", name, errorstring?errorstring:"(unknown)");
+    if (errorstring) {
+      if (strstr(errorstring, "No such file")) {
+        if (strstr(errorstring, name)) {
+          return GWEN_ERROR_NOT_FOUND;
+        }
       }
-    }
-    else if (strstr(errorstring, "undefined symbol:")) {
-      DBG_INFO(GWEN_LOGDOMAIN,
-               "GWEN: Error loading library: %s",
-               errorstring);
-      if (strstr(errorstring, name))
-        return GWEN_ERROR_COULD_NOT_RESOLVE;
-      else
-        return GWEN_ERROR_COULD_NOT_LOAD;
+      else if (strstr(errorstring, "undefined symbol:")) {
+        DBG_INFO(GWEN_LOGDOMAIN,
+                 "GWEN: Error loading library: %s",
+                 errorstring);
+        if (strstr(errorstring, name))
+          return GWEN_ERROR_COULD_NOT_RESOLVE;
+        else
+          return GWEN_ERROR_COULD_NOT_LOAD;
+      }
     }
     DBG_INFO(GWEN_LOGDOMAIN,
              "GWEN: Error loading library: %s",
-             errorstring);
+             errorstring?errorstring:"(unknown)");
     return GWEN_ERROR_COULD_NOT_LOAD;
   }
   DBG_INFO(GWEN_LOGDOMAIN, "Loaded library \"%s\"", name);
@@ -138,9 +163,11 @@ int GWEN_LibLoader_CloseLibrary(GWEN_LIBLOADER *h)
   if (!h->handle)
     return GWEN_ERROR_NOT_OPEN;
   if (dlclose(h->handle)!=0) {
+    const char *errstr=dlerror();
+
     DBG_ERROR(GWEN_LOGDOMAIN,
               "GWEN: Error unloading library: %s",
-              dlerror());
+              errstr?errstr:"(unknown)");
     return GWEN_ERROR_CLOSE;
   }
   h->handle=0;
@@ -160,8 +187,10 @@ int GWEN_LibLoader_Resolve(GWEN_LIBLOADER *h,
     return GWEN_ERROR_NOT_OPEN;
   *p=dlsym(h->handle, name);
   if (!*p) {
+    const char *errstr=dlerror();
+
     DBG_INFO(GWEN_LOGDOMAIN, "Error resolving symbol \"%s\": %s\n",
-             name, dlerror());
+             name, errstr?errstr:"(unknown)");
     return GWEN_ERROR_COULD_NOT_RESOLVE;
   }
   DBG_VERBOUS(GWEN_LOGDOMAIN, "Resolved symbol \"%s\": %p\n",
@@ -184,7 +213,14 @@ int GWEN_LibLoader_OpenLibraryWithPath(GWEN_LIBLOADER *h,
   int err;
 
   assert(h);
-  assert(name);
+  if (name==NULL || *name==0) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Empty library name");
+    return GWEN_ERROR_INVALID;
+  }
+  if (path && *path && !_isSafeLibName(name)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid library name for path-based lookup");
+    return GWEN_ERROR_INVALID;
+  }
   missingSoExt=0;
   missingLibPrefix=0;
   buffer=GWEN_Buffer_new(0, 256, 0, 1);

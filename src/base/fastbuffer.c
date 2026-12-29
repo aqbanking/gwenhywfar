@@ -57,6 +57,9 @@ int GWEN_FastBuffer_ReadLine(GWEN_FAST_BUFFER *fb, uint8_t *p, int len)
   int bytes;
   int copied=0;
 
+  if (p==NULL || len<=0)
+    return 0;
+
   if (fb->bufferReadPos>=fb->bufferWritePos) {
     int rv;
 
@@ -65,6 +68,11 @@ int GWEN_FastBuffer_ReadLine(GWEN_FAST_BUFFER *fb, uint8_t *p, int len)
       DBG_DEBUG(GWEN_LOGDOMAIN, "here (%d)", rv);
       return rv;
     }
+    else if (rv==0) {
+      return GWEN_ERROR_EOF;
+    }
+    fb->bufferWritePos=rv;
+    fb->bufferReadPos=0;
   }
 
   bytes=fb->bufferWritePos-fb->bufferReadPos;
@@ -96,6 +104,8 @@ int GWEN_FastBuffer_ReadLineToBuffer(GWEN_FAST_BUFFER *fb, GWEN_BUFFER *buf)
 {
   int lineComplete=0;
   int hadSome=0;
+  uint32_t totalLineBytes=0;
+  const uint32_t maxLineBytes=16U*1024U*1024U;
 
   while (!lineComplete) {
     int bytes;
@@ -150,8 +160,20 @@ int GWEN_FastBuffer_ReadLineToBuffer(GWEN_FAST_BUFFER *fb, GWEN_BUFFER *buf)
       }
     } /* while */
 
-    if (copied)
-      GWEN_Buffer_AppendBytes(buf, (const char *)p, copied);
+    if (copied) {
+      int arv;
+
+      if ((uint32_t)copied>maxLineBytes-totalLineBytes) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Line exceeds maximum length (%u)", (unsigned int)maxLineBytes);
+        return GWEN_ERROR_BUFFER_OVERFLOW;
+      }
+      arv=GWEN_Buffer_AppendBytes(buf, (const char *)p, (uint32_t)copied);
+      if (arv<0) {
+        DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", arv);
+        return arv;
+      }
+      totalLineBytes+=(uint32_t)copied;
+    }
   }
 
   return 0;

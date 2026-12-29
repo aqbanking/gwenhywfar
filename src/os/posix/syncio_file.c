@@ -59,6 +59,7 @@ GWEN_SYNCIO *GWEN_SyncIo_File_new(const char *path, GWEN_SYNCIO_FILE_CREATIONMOD
   GWEN_NEW_OBJECT(GWEN_SYNCIO_FILE, xio);
   GWEN_INHERIT_SETDATA(GWEN_SYNCIO, GWEN_SYNCIO_FILE, sio, xio, GWEN_SyncIo_File_FreeData);
 
+  xio->fd=-1;
   xio->creationMode=cm;
   xio->path=strdup(path);
 
@@ -301,26 +302,30 @@ int GWENHYWFAR_CB GWEN_SyncIo_File_Disconnect(GWEN_SYNCIO *sio)
   }
 
   if (!(GWEN_SyncIo_GetFlags(sio) & GWEN_SYNCIO_FLAGS_DONTCLOSE)) {
-    do {
-      rv=close(xio->fd);
-    }
-    while (rv==-1 && errno==EINTR);
+    int savedErrno=0;
+
+    rv=close(xio->fd);
+    if (rv==-1)
+      savedErrno=errno;
+    xio->fd=-1;
+    GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Disconnected);
 
     if (rv==-1) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "close(%s): %s", xio->path, strerror(errno));
-      switch (errno) {
+      DBG_ERROR(GWEN_LOGDOMAIN, "close(%s): %s", xio->path, strerror(savedErrno));
+      switch (savedErrno) {
       case ENOSPC:
         return GWEN_ERROR_MEMORY_FULL;
       default:
         return GWEN_ERROR_IO;
       }
     }
+    return 0;
   }
 
   xio->fd=-1;
   GWEN_SyncIo_SetStatus(sio, GWEN_SyncIo_Status_Disconnected);
 
-  return (int)rv;
+  return 0;
 }
 
 
@@ -378,6 +383,12 @@ int GWENHYWFAR_CB GWEN_SyncIo_File_Write(GWEN_SYNCIO *sio,
     return GWEN_ERROR_NOT_OPEN;
   }
 
+  if (GWEN_SyncIo_GetStatus(sio) != GWEN_SyncIo_Status_Connected) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "GWEN_SYNCIO of file (%s) not connected; did you forget to call GWEN_SyncIo_Connect()?",
+              xio->path);
+    return GWEN_ERROR_NOT_OPEN;
+  }
+
   do {
     rv=write(xio->fd, buffer, size);
   }
@@ -407,6 +418,11 @@ int64_t GWEN_SyncIo_File_Seek(GWEN_SYNCIO *sio, int64_t pos, GWEN_SYNCIO_FILE_WH
   assert(sio);
   xio=GWEN_INHERIT_GETDATA(GWEN_SYNCIO, GWEN_SYNCIO_FILE, sio);
   assert(xio);
+
+  if (xio->fd==-1) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "File (%s) not open", xio->path);
+    return GWEN_ERROR_NOT_OPEN;
+  }
 
   switch (whence) {
   case GWEN_SyncIo_File_Whence_Set:

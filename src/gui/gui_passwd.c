@@ -53,13 +53,21 @@ static void _tryStorePasswdInCacheAndStorage(GWEN_GUI *gui,
 static int GWEN_Gui__HashPair(const char *token, const char *pin, GWEN_BUFFER *buf)
 {
   GWEN_MDIGEST *md;
+  const uint8_t sep=0;
   int rv;
 
-  /* hash token and pin */
+  if (token==NULL || pin==NULL || buf==NULL)
+    return GWEN_ERROR_INVALID;
+
+  /* hash token, NUL separator, and pin */
   md=GWEN_MDigest_Md5_new();
+  if (md==NULL)
+    return GWEN_ERROR_GENERIC;
   rv=GWEN_MDigest_Begin(md);
   if (rv==0)
     rv=GWEN_MDigest_Update(md, (const uint8_t *)token, strlen(token));
+  if (rv==0)
+    rv=GWEN_MDigest_Update(md, &sep, 1);
   if (rv==0)
     rv=GWEN_MDigest_Update(md, (const uint8_t *)pin, strlen(pin));
   if (rv==0)
@@ -181,17 +189,21 @@ int _tryReadCachedPasswd(GWEN_GUI *gui, const char *pwName, char *buffer, int mi
 {
   const char *s;
 
+  if (gui==NULL || gui->dbPasswords==NULL || pwName==NULL || buffer==NULL || maxLen<=0)
+    return 0;
+
   s=GWEN_DB_GetCharValue(gui->dbPasswords, pwName, 0, NULL);
   if (s) {
-    int i;
+    size_t slen;
 
-    i=strlen(s);
-    if (i>=minLen && i < maxLen) {
-      memmove(buffer, s, i+1);
+    slen=strlen(s);
+    if ((minLen<=0 || slen>=(size_t)minLen) && slen<(size_t)maxLen) {
+      memmove(buffer, s, slen+1);
       return 1;
     }
     else {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Stored password [%s] is not within size limits (%d), rejecting.", pwName, i);
+      DBG_ERROR(GWEN_LOGDOMAIN, "Stored password [%s] is not within size limits (%lu), rejecting.",
+                pwName, (unsigned long)slen);
     }
   }
   return 0;
@@ -272,8 +284,11 @@ void _tryStorePasswdInCacheAndStorage(GWEN_GUI *gui,
 				      const char *pwBuffer,
 				      int userWantsToStorePasswd)
 {
-  /* store in temporary cache */
-  GWEN_DB_SetCharValue(gui->dbPasswords, GWEN_DB_FLAGS_OVERWRITE_VARS, pwName, pwBuffer);
+  /* store in temporary cache (mark SAFE so credentials are wiped on free/clear) */
+  if (gui->dbPasswords) {
+    GWEN_DB_SetCharValue(gui->dbPasswords, GWEN_DB_FLAGS_OVERWRITE_VARS, pwName, pwBuffer);
+    GWEN_DB_ModifyBranchFlagsDown(gui->dbPasswords, GWEN_DB_NODE_FLAGS_SAFE, GWEN_DB_NODE_FLAGS_SAFE);
+  }
 
   /* only store passwd in storage if allowed by the user */
   if (userWantsToStorePasswd && gui->passwdStore) {
@@ -299,13 +314,16 @@ static int GWENHYWFAR_CB GWEN_Gui_Internal_SetPasswordStatus(GWEN_GUI *gui,
     /* complete cleaning is requested */
     if (gui->passwdStore)
       GWEN_PasswordStore_ClearStoragePasswd(gui->passwdStore);
-    if (gui->persistentPasswords==0)
+    if (gui->persistentPasswords==0 && gui->dbPasswords)
       GWEN_DB_ClearGroup(gui->dbPasswords, NULL);
   }
   else {
     GWEN_BUFFER *hbuf;
 
-    /* setting ststus of a specific password/pin */
+    if (token==NULL || pin==NULL)
+      return GWEN_ERROR_INVALID;
+
+    /* setting status of a specific password/pin */
     hbuf=GWEN_Buffer_new(0, 64, 0, 1);
     GWEN_Gui__HashPair(token, pin, hbuf);
     if (status==GWEN_Gui_PasswordStatus_Bad) {
@@ -330,6 +348,7 @@ static int GWENHYWFAR_CB GWEN_Gui_Internal_SetPasswordStatus(GWEN_GUI *gui,
 	GWEN_Text_EscapeToBufferTolerant(token, buf);
 
 	GWEN_DB_DeleteVar(gui->dbPasswords, GWEN_Buffer_GetStart(buf));
+	GWEN_Buffer_free(buf);
       }
     }
     else if (status==GWEN_Gui_PasswordStatus_Ok ||

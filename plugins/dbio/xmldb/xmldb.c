@@ -125,7 +125,7 @@ void GWEN_DBIO__XmlDb_ReadDataTags(GWEN_XMLNODE *node, GWEN_BUFFER *buf)
         GWEN_Buffer_AppendByte(tbuf, ' ');
       GWEN_Buffer_AppendString(tbuf, s);
     }
-    ndata=GWEN_XMLNode_GetNextData(node);
+    ndata=GWEN_XMLNode_GetNextData(ndata);
   }
   rv=GWEN_Text_UnescapeXmlToBuffer(GWEN_Buffer_GetStart(tbuf), buf);
   if (rv<0) {
@@ -418,6 +418,10 @@ int GWEN_DBIO_XmlDb__ExportVar(GWEN_UNUSED GWEN_DBIO *dbio,
           GWEN_BUFFER *bbuf;
           GWEN_XMLNODE *dn;
 
+          if (vsize>((unsigned int)-1)/2U) {
+            DBG_ERROR(GWEN_LOGDOMAIN, "Binary value too large (%u)", vsize);
+            return GWEN_ERROR_BAD_DATA;
+          }
           bbuf=GWEN_Buffer_new(0, vsize*2, 0, 1);
           rv=GWEN_Text_ToHexBuffer((const char *)vp,
                                    vsize,
@@ -532,7 +536,7 @@ GWEN_DBIO_CHECKFILE_RESULT GWEN_DBIO_XmlDb_CheckFile(GWEN_DBIO *dbio,
 
 
   rv=GWEN_SyncIo_Read(sio, tbuf, sizeof(tbuf)-1);
-  if (rv<1) {
+  if (rv<1 || rv>=(int)sizeof(tbuf)) {
     DBG_INFO(GWEN_LOGDOMAIN,
              "File \"%s\" is not supported by this plugin",
              fname);
@@ -540,7 +544,7 @@ GWEN_DBIO_CHECKFILE_RESULT GWEN_DBIO_XmlDb_CheckFile(GWEN_DBIO *dbio,
     GWEN_SyncIo_free(sio);
     return GWEN_DBIO_CheckFileResultNotOk;
   }
-  tbuf[rv-1]=0;
+  tbuf[rv]=0;
   if (-1!=GWEN_Text_ComparePattern((const char *) tbuf, "*<?xml*", 0)) {
     /* match */
     DBG_INFO(GWEN_LOGDOMAIN,

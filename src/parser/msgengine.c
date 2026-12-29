@@ -3755,11 +3755,8 @@ int GWEN_MsgEngine_ReadMessage(GWEN_MSGENGINE *e,
       DBG_ERROR(GWEN_LOGDOMAIN, "No segment code for %s ? This seems to be a bad msg...",
                 gtype);
       GWEN_Buffer_SetPos(mbuf, posBak);
-      DBG_ERROR(GWEN_LOGDOMAIN, "Full message (pos=%04x)", posBak);
-      GWEN_Text_DumpString(GWEN_Buffer_GetStart(mbuf),
-                           GWEN_Buffer_GetUsedBytes(mbuf),
-                           1);
-      GWEN_DB_Dump(tmpdb, 1);
+      DBG_ERROR(GWEN_LOGDOMAIN, "Message parse failed at pos=%04x (length=%u)",
+                posBak, (unsigned int)GWEN_Buffer_GetUsedBytes(mbuf));
       GWEN_DB_Group_free(tmpdb);
       return -1;
     }

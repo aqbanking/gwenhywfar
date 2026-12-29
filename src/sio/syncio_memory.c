@@ -39,6 +39,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 
 
@@ -80,6 +81,26 @@ GWEN_SYNCIO *GWEN_SyncIo_Memory_fromBuffer(const uint8_t *buffer, int size)
   GWEN_SYNCIO *sio;
   GWEN_SYNCIO_MEMORY *xio;
 
+  if (size<-1) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid buffer size (%d)", size);
+    return NULL;
+  }
+
+  /* adapt size, if necessary */
+  if (size==-1) {
+    if (buffer) {
+      size_t slen=strlen((const char *) buffer);
+
+      if (slen>=(size_t)INT_MAX) {
+        DBG_ERROR(GWEN_LOGDOMAIN, "Buffer string too large");
+        return NULL;
+      }
+      size=(int)(slen+1);
+    }
+    else
+      size=0;
+  }
+
   sio=GWEN_SyncIo_new(GWEN_SYNCIO_MEMORY_TYPE, NULL);
   GWEN_NEW_OBJECT(GWEN_SYNCIO_MEMORY, xio);
   GWEN_INHERIT_SETDATA(GWEN_SYNCIO, GWEN_SYNCIO_MEMORY, sio, xio, GWEN_SyncIo_Memory_FreeData);
@@ -87,15 +108,7 @@ GWEN_SYNCIO *GWEN_SyncIo_Memory_fromBuffer(const uint8_t *buffer, int size)
   GWEN_SyncIo_SetReadFn(sio, GWEN_SyncIo_Memory_Read);
   GWEN_SyncIo_SetWriteFn(sio, GWEN_SyncIo_Memory_Write);
 
-  /* adapt size, if necessary */
-  if (size==-1) {
-    if (buffer)
-      size=strlen((const char *) buffer)+1;
-    else
-      size=0;
-  }
-
-  xio->buffer=GWEN_Buffer_new(0, size, 0, 1);
+  xio->buffer=GWEN_Buffer_new(0, (uint32_t)size, 0, 1);
   xio->own=1;
   if (buffer && size>0) {
     GWEN_Buffer_AppendBytes(xio->buffer, (const char *) buffer, size);

@@ -24,11 +24,23 @@
 #include <gwenhywfar/syncio.h>
 #include <gwenhywfar/syncio_file.h>
 #include <gwenhywfar/gui.h>
+#ifdef HAVE_SYS_STAT_H
+# include <sys/stat.h>
+#endif
 
 
 
 
 GWEN_INHERIT_FUNCTIONS(GWEN_MDIGEST)
+
+
+static void _mdigestWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
 GWEN_LIST_FUNCTIONS(GWEN_MDIGEST, GWEN_MDigest)
 GWEN_LIST2_FUNCTIONS(GWEN_MDIGEST, GWEN_MDigest)
 
@@ -265,9 +277,14 @@ int GWEN_MDigest_PBKDF2(GWEN_MDIGEST *md,
   uint32_t hsize;
   uint32_t i;
 
+  if (md==NULL || password==NULL || pKey==NULL || (lSalt>0 && pSalt==NULL)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid PBKDF2 parameter");
+    return GWEN_ERROR_INVALID;
+  }
+
   hsize=GWEN_MDigest_GetDigestSize(md);
-  if (lKey>hsize || lKey>sizeof(hash)) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Derived key too long");
+  if (hsize==0 || hsize>sizeof(hash) || lKey>hsize) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid digest or derived key length");
     return GWEN_ERROR_INVALID;
   }
 
@@ -309,12 +326,14 @@ int GWEN_MDigest_PBKDF2(GWEN_MDIGEST *md,
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_MDigest_End(md);
+      _mdigestWipeMem(hash, sizeof(hash));
       return rv;
     }
     rv=GWEN_MDigest_Update(md, hash, hsize);
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_MDigest_End(md);
+      _mdigestWipeMem(hash, sizeof(hash));
       return rv;
     }
 
@@ -322,6 +341,7 @@ int GWEN_MDigest_PBKDF2(GWEN_MDIGEST *md,
     if (rv<0) {
       DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
       GWEN_MDigest_End(md);
+      _mdigestWipeMem(hash, sizeof(hash));
       return rv;
     }
 
@@ -331,7 +351,7 @@ int GWEN_MDigest_PBKDF2(GWEN_MDIGEST *md,
 
   /* done, copy key */
   memmove(pKey, hash, lKey);
-  memset(hash, 0, sizeof(hash));
+  _mdigestWipeMem(hash, sizeof(hash));
 
   return 0;
 }
@@ -412,7 +432,8 @@ static int GWEN_MDigest__HashFileTree(GWEN_MDIGEST *md,
                                       const char *baseFolder,
                                       const char *relFolder,
                                       const char *ignoreFile,
-                                      GWEN_STRINGLIST *sl)
+                                      GWEN_STRINGLIST *sl,
+                                      int depth)
 {
   GWEN_STRINGLIST *files;
   GWEN_STRINGLISTENTRY *se;
@@ -420,6 +441,11 @@ static int GWEN_MDigest__HashFileTree(GWEN_MDIGEST *md,
   uint32_t ppos;
   uint32_t rpos;
   int rv;
+
+  if (depth>64) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Directory recursion depth exceeds maximum (64)");
+    return GWEN_ERROR_GENERIC;
+  }
 
   files=GWEN_StringList_new();
   pbuf=GWEN_Buffer_new(0, 256, 0, 1);
@@ -449,11 +475,27 @@ static int GWEN_MDigest__HashFileTree(GWEN_MDIGEST *md,
       GWEN_Buffer_AppendString(pbuf, s+1);
       if (*s=='d') {
         if (strcasecmp(s+1, ".")!=0 && strcasecmp(s+1, "..")!=0) {
+          int isSymlink=0;
+#if defined(HAVE_SYS_STAT_H) && !defined(OS_WIN32)
+          {
+            struct stat st;
+
+            if (lstat(GWEN_Buffer_GetStart(pbuf), &st)==0 && S_ISLNK(st.st_mode))
+              isSymlink=1;
+          }
+#endif
+          if (isSymlink) {
+            DBG_INFO(GWEN_LOGDOMAIN, "Skipping symlink directory [%s]", GWEN_Buffer_GetStart(pbuf));
+            GWEN_Buffer_Crop(pbuf, 0, ppos);
+            se=GWEN_StringListEntry_Next(se);
+            continue;
+          }
           rv=GWEN_MDigest__HashFileTree(md,
                                         baseFolder,
                                         GWEN_Buffer_GetStart(pbuf)+rpos,
                                         ignoreFile,
-                                        sl);
+                                        sl,
+                                        depth+1);
           if (rv<0) {
             DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
             GWEN_Buffer_free(pbuf);
@@ -529,7 +571,7 @@ int GWEN_MDigest_HashFileTree(GWEN_MDIGEST *md,
 {
   int rv;
 
-  rv=GWEN_MDigest__HashFileTree(md, folder, NULL, ignoreFile, sl);
+  rv=GWEN_MDigest__HashFileTree(md, folder, NULL, ignoreFile, sl, 0);
   if (rv<0) {
     DBG_INFO(GWEN_LOGDOMAIN, "here (%d)", rv);
     return rv;

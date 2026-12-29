@@ -224,14 +224,14 @@ void GWEN_XmlCommanderLibXml_EnterDocNode(GWEN_XMLCOMMANDER *cmd, xmlNodePtr xNo
 
   assert(xNode);
 
-  if (xcmd->currentStackPos<GWEN_XMLCMD_LXML_PATH_MAXDEPTH) {
-    xcmd->xmlNodeStack[xcmd->currentStackPos]=xNode;
+  if (xcmd->overflowDepth==0 && xcmd->currentStackPos<GWEN_XMLCMD_LXML_PATH_MAXDEPTH) {
+    xcmd->xmlNodeStack[xcmd->currentStackPos]=xcmd->currentDocNode;
     xcmd->currentStackPos++;
     xcmd->currentDocNode=xNode;
   }
   else {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Stack full, SNH!");
-    abort();
+    xcmd->overflowDepth++;
+    DBG_ERROR(GWEN_LOGDOMAIN, "Stack full, refusing to enter node");
   }
 }
 
@@ -246,13 +246,18 @@ void GWEN_XmlCommanderLibXml_LeaveDocNode(GWEN_XMLCOMMANDER *cmd)
   xcmd=GWEN_INHERIT_GETDATA(GWEN_XMLCOMMANDER, GWEN_XMLCMD_LXML, cmd);
   assert(xcmd);
 
+  if (xcmd->overflowDepth>0) {
+    xcmd->overflowDepth--;
+    return;
+  }
+
   if (xcmd->currentStackPos>0) {
     xNode=xcmd->xmlNodeStack[xcmd->currentStackPos-1];
+    xcmd->currentStackPos--;
     if (xNode==NULL) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Nothing on stack");
-      assert(xNode);
+      return;
     }
-    xcmd->currentStackPos--;
     xcmd->currentDocNode=xNode;
   }
 }
@@ -272,6 +277,8 @@ xmlNodePtr GWEN_XmlCommanderLibXml_FindFirstElement(xmlNodePtr parent, const cha
 {
   xmlNodePtr n;
 
+  if (parent==NULL || elemName==NULL)
+    return NULL;
   n=parent->children;
   while (n) {
     if (n->type==XML_ELEMENT_NODE) {
@@ -291,7 +298,8 @@ xmlNodePtr GWEN_XmlCommanderLibXml_FindNextElement(xmlNodePtr elem, const char *
 {
   xmlNodePtr n;
 
-  assert(elem);
+  if (elem==NULL || elemName==NULL)
+    return NULL;
   n=elem->next;
   while (n) {
     if (n->type==XML_ELEMENT_NODE) {
@@ -379,31 +387,83 @@ const char *GWEN_XmlCommanderLibXml_GetXmlCharValueByPath(xmlNodePtr elem, const
 {
   GWEN_XMLCMD_LXML_TWOSTRINGS *tsLevel1;
 
+  if (elem==NULL || path==NULL)
+    return defValue;
+
   tsLevel1=_twoStrings_fromString(path, '@');
+  if (tsLevel1==NULL)
+    return defValue;
+
   if (tsLevel1->string2) {
     xmlNodePtr n;
 
     /* really two strings, so string1 is node, string2 is property name */
-    n=GWEN_XmlCommanderLibXml_GetXmlNode(elem, tsLevel1->string1, GWEN_PATH_FLAGS_PATHMUSTEXIST);
+    if (tsLevel1->string1==NULL || *(tsLevel1->string1)==0)
+      n=elem;
+    else
+      n=GWEN_XmlCommanderLibXml_GetXmlNode(elem, tsLevel1->string1, GWEN_PATH_FLAGS_PATHMUSTEXIST);
     if (n) {
       GWEN_XMLCMD_LXML_TWOSTRINGS *tsLevel2;
-      const char *result=NULL;
+      xmlAttrPtr attr=NULL;
 
       tsLevel2=_twoStrings_fromString(tsLevel1->string2, ':');
-      if (tsLevel2->string2) {
-        /* really two strings, so string1 is namespace, string2 is property name */
-        result=(const char*) xmlGetNsProp(n, BAD_CAST tsLevel2->string2, BAD_CAST tsLevel2->string1);
-      }
-      else {
-        /* only one string, so no namespace given */
-        result=(const char*) xmlGetNoNsProp(n, BAD_CAST tsLevel2->string1);
-      }
-      if (result) {
+      if (tsLevel2) {
+        if (tsLevel2->string2) {
+          /* really two strings, so string1 is namespace, string2 is property name */
+          attr=xmlHasNsProp(n, BAD_CAST tsLevel2->string2, BAD_CAST tsLevel2->string1);
+          if (attr==NULL && tsLevel2->string1 && *(tsLevel2->string1)) {
+            xmlNsPtr ns=xmlSearchNs(n->doc, n, BAD_CAST tsLevel2->string1);
+
+            if (ns && ns->href)
+              attr=xmlHasNsProp(n, BAD_CAST tsLevel2->string2, ns->href);
+          }
+        }
+        else if (tsLevel2->string1) {
+          /* only one string, so no namespace given: match un-namespaced attributes only */
+          xmlAttrPtr prop=n->properties;
+
+          while (prop) {
+            if (prop->ns==NULL && prop->name && xmlStrEqual(prop->name, BAD_CAST tsLevel2->string1)) {
+              attr=prop;
+              break;
+            }
+            prop=prop->next;
+          }
+        }
+        if (attr) {
+          const char *result=NULL;
+
+          if (attr->children==NULL) {
+            result="";
+          }
+          else if (attr->children->type==XML_TEXT_NODE && attr->children->next==NULL && attr->children->content) {
+            result=(const char *)attr->children->content;
+          }
+          else {
+            xmlChar *decoded=xmlNodeListGetString(n->doc, attr->children, 1);
+
+            if (decoded) {
+              xmlNodePtr txt=xmlNewDocText(n->doc, decoded);
+
+              xmlFree(decoded);
+              if (txt) {
+                xmlFreeNodeList(attr->children);
+                attr->children=txt;
+                attr->last=txt;
+                txt->parent=(xmlNodePtr)attr;
+                txt->doc=n->doc;
+                result=(const char *)txt->content;
+              }
+            }
+          }
+          if (result) {
+            _twoStrings_free(tsLevel2);
+            _twoStrings_free(tsLevel1);
+            return result;
+          }
+        } /* else fall-through */
         _twoStrings_free(tsLevel2);
-        _twoStrings_free(tsLevel1);
-        return result;
-      } /* else fall-through */
-      _twoStrings_free(tsLevel2);
+      }
     } /* else fall-through */
   }
   else {

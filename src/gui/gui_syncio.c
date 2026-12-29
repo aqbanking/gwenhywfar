@@ -31,40 +31,42 @@ GWEN_SYNCIO *GWEN_Gui_ExtendSyncIo(const char *url,
                                    int defaultPort,
                                    GWEN_SYNCIO *baseSio)
 {
-  GWEN_GUI *gui;
   GWEN_URL *u=NULL;
   const char *sProtocol=NULL;
   int port=0;
   const char *addr=NULL;
 
-  gui=GWEN_Gui_GetGui();
-  assert(gui);
-
-  if (!(url && *url)) {
-    DBG_ERROR(GWEN_LOGDOMAIN, "Empty URL");
+  if (baseSio==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing base SyncIo");
     return NULL;
   }
 
-  if (url && *url) {
-    u=GWEN_Url_fromString(url);
-    if (u==NULL) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Invalid URL [%s]", url);
-      return NULL;
-    }
+  if (!(url && *url)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Empty URL");
+    GWEN_SyncIo_free(baseSio);
+    return NULL;
+  }
 
-    /* determine protocol and port */
-    sProtocol=GWEN_Url_GetProtocol(u);
-    if (!(sProtocol && *sProtocol))
-      sProtocol=defaultProto;
-    port=GWEN_Url_GetPort(u);
-    if (port<1)
-      port=defaultPort;
-    addr=GWEN_Url_GetServer(u);
-    if (!(addr && *addr)) {
-      DBG_ERROR(GWEN_LOGDOMAIN, "Missing server in URL [%s]", url);
-      GWEN_Url_free(u);
-      return NULL;
-    }
+  u=GWEN_Url_fromString(url);
+  if (u==NULL) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid URL [%s]", url);
+    GWEN_SyncIo_free(baseSio);
+    return NULL;
+  }
+
+  /* determine protocol and port */
+  sProtocol=GWEN_Url_GetProtocol(u);
+  if (!(sProtocol && *sProtocol))
+    sProtocol=defaultProto;
+  port=GWEN_Url_GetPort(u);
+  if (port<1)
+    port=defaultPort;
+  addr=GWEN_Url_GetServer(u);
+  if (!(addr && *addr)) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Missing server in URL [%s]", url);
+    GWEN_Url_free(u);
+    GWEN_SyncIo_free(baseSio);
+    return NULL;
   }
 
   if (!(sProtocol && *sProtocol))
@@ -144,6 +146,7 @@ GWEN_SYNCIO *GWEN_Gui_ExtendSyncIo(const char *url,
     /* just return raw base layer */
     DBG_INFO(GWEN_LOGDOMAIN, "No special handling of protocol \"%s\", returning raw base layer.",
              sProtocol?sProtocol:"(empty)");
+    GWEN_Url_free(u);
     return baseSio;
   }
 }
@@ -207,7 +210,6 @@ int GWENHYWFAR_CB GWEN_Gui_Internal_GetSyncIo(GWEN_UNUSED GWEN_GUI *gui,
   sio=GWEN_Gui_ExtendSyncIo(url, defaultProto, defaultPort, baseLayer);
   if (sio==NULL) {
     DBG_INFO(GWEN_LOGDOMAIN, "here");
-    GWEN_SyncIo_free(baseLayer);
     GWEN_Url_free(u);
     return GWEN_ERROR_GENERIC;
   }

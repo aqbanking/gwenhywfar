@@ -297,12 +297,35 @@ int _csvExport(GWEN_DBIO *dbio, GWEN_SYNCIO *sio, GWEN_DB_NODE *data, GWEN_DB_NO
             return err;
           }
         } /* if quote */
-        /* write value */
-        GWEN_FASTBUFFER_WRITEFORCED(fb, err, p, -1);
-        if (err<0) {
-          DBG_INFO(0, "Called from here");
-          GWEN_FastBuffer_free(fb);
-          return err;
+        /* write value (double embedded quotes per RFC 4180 when quoting) */
+        if (quote && p) {
+          const char *qp=p;
+
+          while (*qp) {
+            if (*qp=='"') {
+              GWEN_FASTBUFFER_WRITEBYTE(fb, err, '"');
+              if (err<0) {
+                DBG_INFO(0, "Called from here");
+                GWEN_FastBuffer_free(fb);
+                return err;
+              }
+            }
+            GWEN_FASTBUFFER_WRITEBYTE(fb, err, *qp);
+            if (err<0) {
+              DBG_INFO(0, "Called from here");
+              GWEN_FastBuffer_free(fb);
+              return err;
+            }
+            qp++;
+          }
+        }
+        else {
+          GWEN_FASTBUFFER_WRITEFORCED(fb, err, p, -1);
+          if (err<0) {
+            DBG_INFO(0, "Called from here");
+            GWEN_FastBuffer_free(fb);
+            return err;
+          }
         }
         if (quote) {
           /* write quotation mark */
@@ -501,27 +524,31 @@ GWEN_STRINGLIST *_splitFixedWithStringIntoStringlist(const char *s, int condense
 {
   GWEN_STRINGLIST *sl;
   int i;
-  unsigned int llength;
-  unsigned int lpos=0;
+  size_t llength;
+  size_t lpos=0;
 
   sl=GWEN_StringList_new();
+  if (s==NULL)
+    return sl;
 
   llength=strlen(s);
   for (i=0; ; i++) {
     int w;
     char *t=0;
-    int left;
-  
+    size_t left;
+
     left=llength-lpos;
     w=GWEN_DB_GetIntValue(cfg, "width", i, -1);
     if (w<1)
       break;
-    if (w>left)
-      w=left;
+    if ((size_t)w>left)
+      w=(int)left;
     if (w<1)
       break;
-    t=(char *)malloc(w+1);
-    memmove(t, s, w);
+    t=(char *)malloc((size_t)w+1);
+    if (t==NULL)
+      break;
+    memmove(t, s, (size_t)w);
     t[w]=0;
     if (condense) {
       int j;

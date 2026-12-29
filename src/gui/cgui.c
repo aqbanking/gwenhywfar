@@ -57,6 +57,15 @@
 #ifdef HAVE_SIGNAL_H
 # include <signal.h>
 #endif
+
+
+static void _cguiWipeMem(void *ptr, size_t len)
+{
+  volatile unsigned char *p=(volatile unsigned char *)ptr;
+
+  while (len--)
+    *p++=0;
+}
 #ifdef HAVE_ICONV_H
 # include <iconv.h>
 #endif
@@ -159,7 +168,7 @@ char GWEN_Gui_CGui__readCharFromStdin(int waitFor)
 #endif
 
 #if HAVE_DECL_SIGPROCMASK
-  sigprocmask(SIG_BLOCK, &sold, 0);
+  sigprocmask(SIG_SETMASK, &sold, 0);
 #endif
 
   return chr;
@@ -185,7 +194,13 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
   DWORD con_mode;
   DWORD dwRead;
 
-  HANDLE hIn=GetStdHandle(STD_INPUT_HANDLE);
+  HANDLE hIn;
+
+  if (buffer==NULL || maxLen<1)
+    return GWEN_ERROR_INVALID;
+  buffer[0]='\0';
+
+  hIn=GetStdHandle(STD_INPUT_HANDLE);
   if (hIn == INVALID_HANDLE_VALUE) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Cannot get handle to stdin");
     rv=GWEN_ERROR_GENERIC;
@@ -218,7 +233,7 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
       DBG_INFO(GWEN_LOGDOMAIN, "User aborted");
       rv=GWEN_ERROR_USER_ABORTED;
       break;
-    } else if (p-buffer<maxLen) {
+    } else if (p-buffer<maxLen-1) {
       *p++=ch;
       *p='\0';
       if (show_asterisk)
@@ -258,14 +273,22 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
 #ifdef HAVE_ICONV
 #define INBUFSIZE 6
   char inbuf[INBUFSIZE];
+  char convBuf[16];
   iconv_t ic;
   size_t inLeft;
   size_t outLeft;
   size_t done;
   ICONV_CONST char *pInbuf;
+  char *pConv;
   const char *wantedCharSet;
   char *nextchr;
+#endif
 
+  if (buffer==NULL || maxLen<1)
+    return GWEN_ERROR_INVALID;
+  buffer[0]=0;
+
+#ifdef HAVE_ICONV
   wantedCharSet=GWEN_Gui_GetCharSet(gui);
   if (!wantedCharSet)
     wantedCharSet="UTF-8";
@@ -277,7 +300,8 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
   }
 
   pInbuf=inbuf;
-  outLeft=maxLen;
+  pConv=convBuf;
+  outLeft=sizeof(convBuf);
 #endif
 
   /* if possible, disable echo from stdin to stdout during password
@@ -308,18 +332,21 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
   pos=0;
   pOutbuf=buffer;
   for (;;) {
+    size_t convLen=0;
+
 #ifdef HAVE_ICONV
     nextchr=inbuf;
     pInbuf=inbuf;
+    pConv=convBuf;
     inLeft=0;
-    outLeft=maxLen-pos;
+    outLeft=sizeof(convBuf);
     do {
       chr=getchar();
       if (chr==EOF)
         break;
-      *nextchr++=chr;
+      *nextchr++=(char)chr;
       inLeft++;
-      done=iconv(ic, &pInbuf, &inLeft, &pOutbuf, &outLeft);
+      done=iconv(ic, &pInbuf, &inLeft, &pConv, &outLeft);
     }
     while (done==(size_t)-1 && errno==EINVAL &&
            nextchr-inbuf<INBUFSIZE);
@@ -332,6 +359,7 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
     else if (done==(size_t)-1) {
       if (errno==E2BIG || errno==EILSEQ) {
         GWEN_Gui_StdPrintf(gui, stdout, "\007");
+        pOutbuf=buffer+pos;
         continue;
       }
       DBG_ERROR(GWEN_LOGDOMAIN, "Unrecoverable error in conversion: %s",
@@ -339,15 +367,15 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
       rv=GWEN_ERROR_GENERIC;
       break;
     }
+    convLen=(size_t)(pConv-convBuf);
 #else /* HAVE_ICONV */
     chr=getchar();
-    if (chr!=EOF)
-      *pOutbuf++=chr;
-    else {
+    if (chr==EOF) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Unexpected EOF while reading from stdin");
       rv=GWEN_ERROR_GENERIC;
       break;
     }
+    convLen=1;
 #endif /* HAVE_ICONV */
 
     if (chr==GWEN_GUI_CGUI_CHAR_DELETE) {
@@ -361,7 +389,7 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
       pOutbuf=buffer+pos;
     }
     else if (chr==GWEN_GUI_CGUI_CHAR_ENTER) {
-      if (minLen && pos<minLen) {
+      if (minLen && (int)pos<minLen) {
         if (pos==0 && (flags & GWEN_GUI_INPUT_FLAGS_ALLOW_DEFAULT)) {
           rv=GWEN_Gui_MessageBox(GWEN_GUI_MSG_FLAGS_TYPE_INFO |
                                  GWEN_GUI_MSG_FLAGS_CONFIRM_B1 |
@@ -399,14 +427,21 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
       rv=GWEN_ERROR_USER_ABORTED;
       break;
     }
-    else if (pOutbuf-buffer<maxLen) {
+    else if (convLen<(size_t)maxLen && (size_t)pos<=(size_t)(maxLen-1)-convLen) {
       if ((flags & GWEN_GUI_INPUT_FLAGS_NUMERIC) &&
-          !isdigit(chr)) {
+          !isdigit((unsigned char)chr)) {
         /* bad character */
         GWEN_Gui_StdPrintf(gui, stdout, "\007");
         pOutbuf=buffer+pos;
       }
       else {
+#ifdef HAVE_ICONV
+        if (convLen>0)
+          memmove(buffer+pos, convBuf, convLen);
+#else
+        buffer[pos]=(char)chr;
+#endif
+        pOutbuf=buffer+pos+convLen;
         if (flags & GWEN_GUI_INPUT_FLAGS_SHOW) {
           *pOutbuf=0;
           GWEN_Gui_StdPrintf(gui, stdout, "%s", buffer+pos);
@@ -417,7 +452,7 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
           if ((chr&0xC0)!=0x80)
 #endif
             GWEN_Gui_StdPrintf(gui, stdout, "*");
-        pos=pOutbuf-buffer;
+        pos=(unsigned int)(pOutbuf-buffer);
       }
     }
     else {
@@ -436,9 +471,11 @@ int GWEN_Gui_CGui__input(GWEN_UNUSED GWEN_GUI *gui,
 #endif
 
 #if HAVE_DECL_SIGPROCMASK
-  sigprocmask(SIG_BLOCK, &sold, 0);
+  sigprocmask(SIG_SETMASK, &sold, 0);
 #endif
 #ifdef HAVE_ICONV
+  _cguiWipeMem(inbuf, sizeof(inbuf));
+  _cguiWipeMem(convBuf, sizeof(convBuf));
   iconv_close(ic);
 #endif
   return rv;
@@ -555,10 +592,15 @@ int GWENHYWFAR_CB GWEN_Gui_CGui_InputBox(GWEN_GUI *gui,
   GWEN_Buffer_free(tbuf);
   tbuf=0;
 
+  if (buffer==NULL || maxLen<1) {
+    DBG_ERROR(GWEN_LOGDOMAIN, "Invalid input buffer or maxLen (%d)", maxLen);
+    return GWEN_ERROR_INVALID;
+  }
+
   if (flags & GWEN_GUI_INPUT_FLAGS_CONFIRM) {
     char *lbuffer=0;
 
-    lbuffer=(char *)malloc(maxLen);
+    lbuffer=(char *)malloc((size_t)maxLen);
     if (!lbuffer) {
       DBG_ERROR(GWEN_LOGDOMAIN, "Not enough memory for %d bytes", maxLen);
       return GWEN_ERROR_INVALID;
@@ -567,6 +609,7 @@ int GWENHYWFAR_CB GWEN_Gui_CGui_InputBox(GWEN_GUI *gui,
       GWEN_Gui_StdPrintf(gui, stdout, "Input: ");
       rv=GWEN_Gui_CGui__input(gui, flags, lbuffer, minLen, maxLen, guiid);
       if (rv) {
+        _cguiWipeMem(lbuffer, (size_t)maxLen);
         free(lbuffer);
         return rv;
       }
@@ -574,6 +617,7 @@ int GWENHYWFAR_CB GWEN_Gui_CGui_InputBox(GWEN_GUI *gui,
       GWEN_Gui_StdPrintf(gui, stdout, "Again: ");
       rv=GWEN_Gui_CGui__input(gui, flags, buffer, minLen, maxLen, guiid);
       if (rv) {
+        _cguiWipeMem(lbuffer, (size_t)maxLen);
         free(lbuffer);
         return rv;
       }
@@ -587,6 +631,7 @@ int GWENHYWFAR_CB GWEN_Gui_CGui_InputBox(GWEN_GUI *gui,
       }
 
     } /* for */
+    _cguiWipeMem(lbuffer, (size_t)maxLen);
     free(lbuffer);
   }
   else {

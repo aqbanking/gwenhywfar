@@ -232,7 +232,7 @@ void GWEN_XmlCommanderGwenXml_LeaveDocNode(GWEN_XMLCOMMANDER *cmd)
   xmlNode=GWEN_XMLNode_List2_GetBack(xcmd->xmlNodeStack);
   if (xmlNode==NULL) {
     DBG_ERROR(GWEN_LOGDOMAIN, "Nothing on stack");
-    assert(xmlNode);
+    return;
   }
   xcmd->currentDocNode=xmlNode;
   GWEN_XMLNode_List2_PopBack(xcmd->xmlNodeStack);
